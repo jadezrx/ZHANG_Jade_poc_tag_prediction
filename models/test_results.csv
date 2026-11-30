@@ -1,0 +1,3 @@
+,f1_macro,accuracy,top3_accuracy,latence_ms_par_titre
+ML (logreg_C3),0.504,0.5458,0.7251,2.4988
+DL (bert-base-uncased),0.5091,0.5377,0.7251,10.6983
