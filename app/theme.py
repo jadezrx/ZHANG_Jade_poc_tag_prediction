@@ -11,7 +11,7 @@ from html import escape
 from math import cos, sin, tau
 
 GOLD, ACCENT = "#F7D774", "#8FB8FF"
-FIREWORK_COLORS = [GOLD, ACCENT, "#FF9EC7", "#B8FFE0", "#FFFFFF"]
+FIREWORK_COLORS = ["#FFD34D", "#FF5E9C", "#3DE8FF", "#B07CFF", "#FF9A3D", "#6CFFB0"]   # vives : rien de commun avec le ciel
 CONFIDENT = 0.6     # le 1er tag dépasse ce seuil : feux d'artifice
 
 CSS = """
@@ -51,25 +51,23 @@ section[data-testid="stSidebar"] { background: rgba(8,12,30,.55); backdrop-filte
                    box-shadow: 0 0 6px 2px rgba(255,255,255,.9), 0 0 16px 4px rgba(170,200,255,.5); }
 .shooting.periodic { animation: shoot 11s cubic-bezier(.4,0,.6,1) infinite var(--d); }
 .shooting.periodic::before { animation: tail 11s cubic-bezier(.4,0,.6,1) infinite var(--d); }
-.shooting.burst { animation: shoot-burst 1.2s cubic-bezier(.3,0,.5,1) forwards; }
-.shooting.burst::before { animation: tail-burst 1.2s cubic-bezier(.3,0,.5,1) forwards; }
+.shooting.burst { animation: var(--k-shoot-burst) 1.2s cubic-bezier(.3,0,.5,1) forwards; }
+.shooting.burst::before { animation: var(--k-tail-burst) 1.2s cubic-bezier(.3,0,.5,1) forwards; }
 @keyframes shoot { 0% { transform: rotate(var(--a)) translateX(0); opacity: 0; } 1% { opacity: 1; }
                    8%, 100% { transform: rotate(var(--a)) translateX(420px); opacity: 0; } }
 @keyframes tail { 0% { transform: scaleX(0); } 4% { transform: scaleX(1); } 8%, 100% { transform: scaleX(.2); } }
-@keyframes shoot-burst { 0% { transform: rotate(var(--a)) translateX(0); opacity: 0; } 10% { opacity: 1; }
-                         100% { transform: rotate(var(--a)) translateX(520px); opacity: 0; } }
-@keyframes tail-burst { 0% { transform: scaleX(0); } 45% { transform: scaleX(1); } 100% { transform: scaleX(.3); } }
 
-/* feux d'artifice : une fusée monte, puis un point dont les box-shadow (les étincelles) s'écartent */
-.rocket { position: fixed; width: 3px; height: 14px; border-radius: 3px; z-index: 3; pointer-events: none;
-          background: linear-gradient(rgba(255,240,200,1), rgba(255,240,200,0));
-          animation: launch .55s ease-out var(--t) both; }
-@keyframes launch { from { transform: translateY(var(--h)); opacity: .2; } 99% { opacity: 1; }
-                    to { transform: none; opacity: 0; } }
-.firework { position: fixed; width: 4px; height: 4px; border-radius: 50%; z-index: 3; pointer-events: none;
-            animation: boom 1.6s cubic-bezier(.15,.7,.3,1) calc(var(--t) + .55s) both; }
-@keyframes boom { 0% { transform: scale(.05); opacity: 1; } 60% { opacity: 1; }
-                  100% { transform: scale(1) translateY(18px); opacity: 0; } }
+/* feux d'artifice : une fusée monte, puis des points dont les box-shadow (les étincelles) s'écartent ;
+   un éclair au centre au moment de l'explosion, et les étincelles retombent en scintillant */
+.rocket { position: fixed; width: 3px; height: 18px; border-radius: 3px; z-index: 3; pointer-events: none;
+          background: linear-gradient(rgba(255,240,200,1), rgba(255,240,200,0)); filter: drop-shadow(0 0 4px #FFE9A8);
+          animation: var(--k-launch) .7s cubic-bezier(.2,.6,.4,1) var(--t) both; }
+.firework { position: fixed; width: 5px; height: 5px; border-radius: 50%; z-index: 3; pointer-events: none;
+            animation: var(--k-boom) 2.2s cubic-bezier(.12,.75,.3,1) calc(var(--t) + .7s) both; }
+.firework.inner { width: 4px; height: 4px; animation-duration: 1.7s; }
+.flash { position: fixed; width: 10px; height: 10px; margin: -2px 0 0 -2px; border-radius: 50%; z-index: 3;
+         pointer-events: none; background: #fff; box-shadow: 0 0 40px 22px var(--c), 0 0 90px 40px rgba(255,255,255,.25);
+         animation: var(--k-flash) .5s ease-out calc(var(--t) + .7s) both; }
 
 /* ---------------------------------------------------------------- en-tête */
 .hero { text-align: center; margin-bottom: 1.5rem; }
@@ -111,13 +109,12 @@ section[data-testid="stSidebar"] { background: rgba(8,12,30,.55); backdrop-filte
 
 /* ---------------------------------------------------------------- cartes de résultat */
 .card { border-radius: 18px; padding: 20px 22px; background: var(--glass); border: 1px solid var(--glass-border);
-        backdrop-filter: blur(12px); opacity: 0; animation: rise .6s cubic-bezier(.2,.8,.2,1) var(--delay, 0s) forwards;
+        backdrop-filter: blur(12px); opacity: 0; animation: var(--k-rise) .6s cubic-bezier(.2,.8,.2,1) var(--delay, 0s) forwards;
         transition: border-color .25s, box-shadow .25s; }
 .card:hover { border-color: rgba(143,184,255,.45); box-shadow: 0 0 30px rgba(143,184,255,.15); }
 .card.first { padding: 28px; border-color: rgba(247,215,116,.45);
               box-shadow: 0 0 40px rgba(247,215,116,.15), inset 0 0 30px rgba(247,215,116,.05); }
 .card.first:hover { box-shadow: 0 0 50px rgba(247,215,116,.28); }
-@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 .cards .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
 .card .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .rank { font-size: 12px; color: var(--muted); letter-spacing: .1em; text-transform: uppercase; margin-bottom: 4px; }
@@ -129,9 +126,8 @@ section[data-testid="stSidebar"] { background: rgba(8,12,30,.55); backdrop-filte
 .bar { height: 4px; margin-top: 14px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
 .bar i { display: block; height: 100%; width: var(--w); border-radius: 4px;
          background: linear-gradient(90deg, var(--accent), #E9F0FF); box-shadow: 0 0 10px var(--accent);
-         animation: fill .9s cubic-bezier(.2,.8,.2,1) calc(var(--delay, 0s) + .25s) both; }
+         animation: var(--k-fill) .9s cubic-bezier(.2,.8,.2,1) calc(var(--delay, 0s) + .25s) both; }
 .first .bar i { background: linear-gradient(90deg, #E0B84A, var(--gold)); box-shadow: 0 0 12px var(--gold); }
-@keyframes fill { from { width: 0; } }
 
 /* ---------------------------------------------------------------- plusieurs titres */
 .hint { color: var(--muted); font-size: 14px; text-align: center; }
@@ -140,7 +136,7 @@ section[data-testid="stSidebar"] { background: rgba(8,12,30,.55); backdrop-filte
 .st-key-batch_go { align-items: center; }
 .table-wrap { max-height: 480px; overflow: auto; border-radius: 16px; background: var(--glass);
               border: 1px solid var(--glass-border); backdrop-filter: blur(12px); opacity: 0;
-              animation: rise .6s cubic-bezier(.2,.8,.2,1) forwards; }
+              animation: var(--k-rise) .6s cubic-bezier(.2,.8,.2,1) forwards; }
 .table-wrap table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 0; }
 .table-wrap th { position: sticky; top: 0; text-align: left; padding: 12px 14px; font-weight: 500; color: var(--muted);
                  background: #121A38; border: 0; border-bottom: 1px solid var(--glass-border); }
@@ -162,6 +158,28 @@ section[data-testid="stSidebar"] { background: rgba(8,12,30,.55); backdrop-filte
 [data-testid="stExpander"] details { border-radius: 12px; background: var(--glass); border-color: var(--glass-border); }
 </style>
 """
+
+# Animations à rejouer à chaque résultat. Quand deux résultats se suivent avec la même structure HTML, Streamlit
+# garde les mêmes éléments et ne change que leurs attributs : une animation déjà jouée ne repart pas. On alterne donc
+# entre deux copies de chaque keyframe (-a / -b) : changer de nom d'animation la relance.
+REPLAYED = {
+    "rise": "from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; }",
+    "fill": "from { width: 0; }",
+    "shoot-burst": "0% { transform: rotate(var(--a)) translateX(0); opacity: 0; } 10% { opacity: 1; } "
+                   "100% { transform: rotate(var(--a)) translateX(520px); opacity: 0; }",
+    "tail-burst": "0% { transform: scaleX(0); } 45% { transform: scaleX(1); } 100% { transform: scaleX(.3); }",
+    "launch": "from { transform: translateY(var(--h)); opacity: .3; } 99% { opacity: 1; } "
+              "to { transform: none; opacity: 0; }",
+    "boom": "0% { transform: scale(.05); opacity: 1; } 55% { opacity: 1; } "
+            "70% { opacity: .5; } 80% { opacity: 1; } 90% { opacity: .4; } "
+            "100% { transform: scale(1) translateY(40px); opacity: 0; }",
+    "flash": "0% { transform: scale(.2); opacity: 0; } 20% { transform: scale(1); opacity: 1; } "
+             "100% { transform: scale(1.4); opacity: 0; }",
+}
+CSS = CSS.replace("</style>", "".join(
+    f"@keyframes {name}-{v} {{ {body} }}\n" for name, body in REPLAYED.items() for v in "ab")
+    + ":root, .replay-a { " + " ".join(f"--k-{n}: {n}-a;" for n in REPLAYED) + " }\n"
+    + ".replay-b { " + " ".join(f"--k-{n}: {n}-b;" for n in REPLAYED) + " }\n</style>")
 
 # étoiles filantes du ciel : position de départ, angle, décalage dans le cycle de 11 s
 SHOOTING_STARS = [("30vw", "6vh", 28, 2), ("62vw", "3vh", 152, 7.5), ("45vw", "18vh", 35, 4),
@@ -193,26 +211,33 @@ def header_html() -> str:
 
 def _shooting_burst() -> str:
     """Une étoile filante qui part du milieu de la page vers le haut. Tirée au hasard : le HTML change à chaque
-    prédiction, donc Streamlit recrée l'élément et l'animation rejoue."""
+    prédiction."""
     x, y, a = random.uniform(48, 62), random.uniform(38, 48), random.uniform(-38, -26)
     return f'<div class="shooting burst" style="--x0:{x:.1f}vw;--y0:{y:.1f}vh;--a:{a:.1f}deg"></div>'
 
 
-def _fireworks(n: int = 3) -> str:
+def _ring(n: int, near: float, far: float, colors: list[str]) -> str:
+    """Un anneau d'étincelles en box-shadow (avec un léger flou pour qu'elles brillent)."""
+    sparks = []
+    for i in range(n):
+        angle = i / n * tau + random.uniform(-0.05, 0.05)
+        dist = random.uniform(near, far)
+        sparks.append(f"{cos(angle) * dist:.0f}px {sin(angle) * dist:.0f}px 2px {random.choice((0, 1, 1))}px "
+                      f"{colors[i % len(colors)]}")
+    return ",".join(sparks)
+
+
+def _fireworks(n: int = 5) -> str:
+    """n fusées qui explosent l'une après l'autre, à mi-hauteur de l'écran (autour des cartes)."""
     html = []
     for k in range(n):
-        x, y = random.uniform(40, 85), random.uniform(12, 37)
-        c1, c2 = random.sample(FIREWORK_COLORS, 2)
-        sparks = []
-        for i in range(46):
-            angle = random.uniform(0, 0.12) + i / 46 * tau
-            dist = random.uniform(70, 130)
-            sparks.append(f"{cos(angle) * dist:.0f}px {sin(angle) * dist:.0f}px 0 {random.choice((0, 1))}px "
-                          f"{c2 if i % 3 == 0 else c1}")
-        t = f"{k * 0.38:.2f}s"
-        html.append(f'<div class="rocket" style="left:{x:.1f}vw;top:{y:.1f}vh;--h:{100 - y:.1f}vh;--t:{t}"></div>'
-                    f'<div class="firework" style="left:{x:.1f}vw;top:{y:.1f}vh;--t:{t};background:{c1};'
-                    f'box-shadow:{",".join(sparks)}"></div>')
+        x, y = random.uniform(30, 90), random.uniform(30, 58)
+        c1, c2, c3 = random.sample(FIREWORK_COLORS, 3)
+        pos = f"left:{x:.1f}vw;top:{y:.1f}vh;--t:{k * 0.32 + random.uniform(0, .12):.2f}s"
+        html.append(f'<div class="rocket" style="{pos};--h:{100 - y:.1f}vh"></div>'
+                    f'<div class="flash" style="{pos};--c:{c1}"></div>'
+                    f'<div class="firework" style="{pos};background:{c1};box-shadow:{_ring(72, 130, 210, [c1, c1, c2])}"></div>'
+                    f'<div class="firework inner" style="{pos};background:{c3};box-shadow:{_ring(36, 50, 95, [c3])}"></div>')
     return "".join(html)
 
 
@@ -224,17 +249,17 @@ def _card(rank: int, tag: str, proba: float, delay: float) -> str:
             f'<div class="bar"><i style="--w:{proba * 100:.1f}%"></i></div></div>')
 
 
-def cards_html(tags: list[tuple[str, float]]) -> str:
+def cards_html(tags: list[tuple[str, float]], replay: int = 0) -> str:
     """Les 3 tags : le 1er en grande carte, les suivants côte à côte. Étoile filante à chaque fois,
-    feux d'artifice si le modèle est sûr de lui."""
+    feux d'artifice si le modèle est sûr de lui. replay : numéro du résultat, pour rejouer les animations."""
     first, *others = tags
     row = "".join(_card(rank, tag, p, 0.15 + 0.13 * (rank - 2)) for rank, (tag, p) in enumerate(others, start=2))
     celebrate = _fireworks() if first[1] >= CONFIDENT else ""
-    return (f'<div class="cards">{_card(1, *first, 0)}<div class="row">{row}</div></div>'
-            f"{_shooting_burst()}{celebrate}")
+    return (f'<div class="replay-{"ab"[replay % 2]}"><div class="cards">{_card(1, *first, 0)}'
+            f'<div class="row">{row}</div></div>{_shooting_burst()}{celebrate}</div>')
 
 
-def table_html(titles: list[str], results: list[list[tuple[str, float]]]) -> str:
+def table_html(titles: list[str], results: list[list[tuple[str, float]]], replay: int = 0) -> str:
     """Le tableau du mode « plusieurs titres », tags en badges."""
     head = "".join(f"<th>tag {i}</th>" for i in range(1, len(results[0]) + 1))
     rows = "".join(
@@ -242,8 +267,8 @@ def table_html(titles: list[str], results: list[list[tuple[str, float]]]) -> str
         + "".join(f'<td><span class="tag">{escape(tag)}</span><small>{p:.0%}</small></td>' for tag, p in tags)
         + "</tr>"
         for title, tags in zip(titles, results))
-    return (f'<div class="table-wrap"><table><thead><tr><th>titre</th>{head}</tr></thead><tbody>{rows}</tbody>'
-            f"</table></div>{_shooting_burst()}")
+    return (f'<div class="replay-{"ab"[replay % 2]}"><div class="table-wrap"><table><thead><tr><th>titre</th>{head}'
+            f"</tr></thead><tbody>{rows}</tbody></table></div>{_shooting_burst()}</div>")
 
 
 def tiles_html(metrics: dict) -> str:

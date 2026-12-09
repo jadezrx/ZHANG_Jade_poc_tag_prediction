@@ -98,6 +98,12 @@ st.markdown(theme.header_html(), unsafe_allow_html=True)
 single, batch = st.tabs(["Un titre", "Plusieurs titres"])
 
 
+def next_replay() -> int:
+    """Numéro du résultat affiché : sert à relancer les animations à chaque nouveau résultat."""
+    st.session_state.replay = st.session_state.get("replay", 0) + 1
+    return st.session_state.replay
+
+
 def use_example(example: str) -> None:
     """Une pastille remplit le champ et lance la prédiction."""
     st.session_state.title = example
@@ -121,7 +127,7 @@ with single:
             st.warning("Écris un titre.")
         else:
             [tags] = predictor.predict([query.strip()], n=TOP_N)
-            st.markdown(theme.cards_html(tags), unsafe_allow_html=True)
+            st.markdown(theme.cards_html(tags, replay=next_replay()), unsafe_allow_html=True)
 
 with batch:
     st.markdown(f'<p class="hint">Un titre par ligne, ou un fichier CSV avec une colonne <code>title</code> '
@@ -149,7 +155,7 @@ with batch:
             st.error(f"{len(titles)} titres : le maximum est {MAX_BATCH}.")
         else:
             results = predictor.predict(titles, n=TOP_N)
-            st.markdown(theme.table_html(titles, results), unsafe_allow_html=True)
+            st.markdown(theme.table_html(titles, results, replay=next_replay()), unsafe_allow_html=True)
             table = pd.DataFrame([
                 {"titre": t, **{f"tag {i}": f"{tag} ({p:.0%})" for i, (tag, p) in enumerate(tags, start=1)}}
                 for t, tags in zip(titles, results)
