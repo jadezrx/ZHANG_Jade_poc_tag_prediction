@@ -53,3 +53,22 @@ def test_bert_selectable():
     at.button[0].click().run(timeout=120)
     assert not at.exception
     assert "`python`" in at.get("progress")[0].proto.text
+
+
+def test_api_mode_shows_nothing_above_title(monkeypatch):
+    # en mode API (Render), aucune donnée brute ne doit s'afficher dans la page (ex. la liste des tags en JSON)
+    import requests
+    from fastapi.testclient import TestClient
+
+    from api.main import app
+
+    client = TestClient(app)
+    monkeypatch.setattr(requests, "get", lambda url, timeout=None: client.get(url))
+    monkeypatch.setattr(requests, "post", lambda url, json=None, timeout=None: client.post(url, json=json))
+    monkeypatch.setenv("API_URL", "http://testserver")
+    at = AppTest.from_file(APP).run(timeout=30)
+    assert not at.exception
+    assert not at.main.get("json")
+    at.text_input[0].input("How to parse JSON in Python?")
+    at.button[0].click().run(timeout=30)
+    assert "`python`" in at.get("progress")[0].proto.text

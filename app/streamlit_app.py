@@ -41,9 +41,7 @@ def load_catalog(api_url: str | None) -> list[dict]:
 def load_predictor(api_url: str | None, key: str):
     """Créé une seule fois par modèle, puis partagé entre toutes les sessions."""
     if api_url:
-        predictor = ApiPredictor(api_url, model=key)
-        predictor.tags
-        return predictor
+        return ApiPredictor(api_url, model=key)
     return load_local(next(m for m in available_models() if m.key == key))
 
 
