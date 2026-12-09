@@ -13,12 +13,25 @@ Deux modèles sont livrés :
 ├── data/
 │   └── stackoverflow_posts.csv        # données brutes
 ├── notebooks/
-│   └── poc_tag_prediction.ipynb       # POC complet, exécuté sur Colab (GPU T4)
+│   └── poc_tag_prediction.ipynb       # POC complet (exploration, comparaison), exécuté sur Colab (GPU T4)
+├── src/
+│   ├── config.py                      # chemins, noms des modèles, hyperparamètres
+│   ├── data.py                        # chargement, tag principal, top 20, découpe train/val/test
+│   ├── train.py                       # script d'entraînement : python -m src.train ml|bert|all
+│   └── predict.py                     # TagPredictor : charge le modèle ML et prédit le top 3
 ├── models/
+│   ├── checkpoints/                   # checkpoints de BERT : best.pt, last.pt (ignorés par git)
 │   ├── ZHANG_Jade_ml_model.joblib     # modèle ML (pipeline scikit-learn)
 │   ├── ZHANG_Jade_bert_model/         # modèle DL (BERT + tokenizer, poids via Git LFS)
 │   ├── top_tags.json                  # les 20 tags, dans l'ordre des classes
 │   └── test_results.csv               # métriques sur le jeu de test
+├── api/
+│   └── main.py                        # API FastAPI : /health, /predict, /predict/batch (utilise src/predict.py)
+├── tests/
+│   ├── test_data.py                   # tag principal, top 20, découpe stratifiée
+│   ├── test_predict.py                # 3 tags parmi les 20, probabilités triées
+│   └── test_api.py                    # routes de l'API
+├── docs/                              # captures de la démo des checkpoints
 ├── GLOSSARY.md
 └── requirements.txt
 ```
@@ -74,7 +87,7 @@ Résultats sur le jeu de test (491 posts), obtenus avec `notebooks/poc_tag_predi
 **Limites**
 
 - Les résultats viennent d'un seul split, avec un seul seed.
-- La baseline ML change un peu selon l'environnement : `C=10` et un F1 macro de 0.512 en local, `C=3` et 0.504 sur Colab. L'écart vient probablement des versions de scikit-learn ou de numpy. Le modèle livré est celui de Colab, entraîné avec scikit-learn 1.6.1, la version fixée dans `requirements.txt`.
+- La baseline ML changeait selon l'environnement : `C=10` et un F1 macro de 0.512 en local, contre `C=3` et 0.504 sur Colab. La cause est une égalité : `wpf` et `sql-server` ont chacun 52 posts, et l'ordre de `value_counts()` pour ces deux tags dépend de la version de pandas. Les numéros de classe changeaient, donc la découpe stratifiée aussi. `src/data.py` départage maintenant les égalités par ordre alphabétique. `python -m src.train ml` retrouve exactement le modèle de Colab (`C=3`, F1 macro 0.504).
 - Plusieurs tags se recouvrent (`c#`, `.net` et `asp.net` ; `sql`, `mysql` et `sql-server`). Le titre seul ne suffit pas à les distinguer.
 
 **Conclusion pour la suite**
@@ -116,19 +129,103 @@ with torch.no_grad():
 print([bert.config.id2label[i] for i in logits.argmax(-1).tolist()])
 ```
 
+## Réentraîner les modèles (script)
+
+Le code du notebook est repris dans le package `src/`. Le notebook reste le POC (exploration et comparaison des modèles). Les scripts sont la version reproductible :
+
+```bash
+python -m src.train ml      # modèle ML, environ 1 min
+python -m src.train bert    # BERT, environ 1 h sur CPU, reprend depuis models/checkpoints/ s'il existe
+python -m src.train all
+```
+
+- **Sorties** : les modèles sont enregistrés directement sous leur nom final dans `models/` (`ZHANG_Jade_ml_model.joblib`, `ZHANG_Jade_bert_model/`), avec `top_tags.json`. Les métriques sur le test sont affichées à la fin.
+- **Autre dossier** : l'option `--models-dir` envoie les sorties ailleurs, pour ne pas écraser les modèles livrés.
+- **Modèle ML** : seule la régression logistique est retenue (`C` ∈ {1, 3, 10, 30}), car l'API a besoin de probabilités. LinearSVC n'en fournit pas, et elle n'avait pas gagné dans le notebook.
+
+## Checkpoints du modèle deep learning
+
+Le fine-tuning de BERT est long : environ 6 à 7 min par epoch sur CPU. Pour ne pas tout perdre si l'entraînement est coupé (quota Colab, plantage, interruption), la boucle d'entraînement écrit des **checkpoints** dans `models/checkpoints/`. Elle le fait dans le notebook comme dans `python -m src.train bert`.
+
+| Fichier | Écrit quand | Contenu |
+|---|---|---|
+| `last.pt` | à la fin de **chaque** epoch | poids du modèle, état de l'optimiseur (AdamW) et du scheduler, numéro d'epoch, meilleur F1, compteur d'arrêt précoce, historique |
+| `best.pt` | quand le F1 macro en validation **s'améliore** | la même chose, pour la meilleure epoch |
+
+- **Reprise** : si `last.pt` existe, la cellule d'entraînement recharge tout et repart à l'epoch suivante. L'optimiseur et le scheduler sont restaurés, donc le taux d'apprentissage reprend exactement là où il s'était arrêté.
+- **Fin de l'entraînement** : le modèle est rechargé depuis `best.pt`, puis sauvegardé au format Hugging Face (`ZHANG_Jade_bert_model/`).
+- **Repartir de zéro** : supprimer `models/checkpoints/`.
+- **Git** : les checkpoints (environ 1,3 Go chacun, à cause de l'état de l'optimiseur) ne sont pas versionnés. Ils figurent dans le `.gitignore`.
+
+**Démo** (en local, sur CPU) : on lance l'entraînement, on l'interrompt pendant l'epoch 2, puis on relance la même cellule.
+
+Epoch 1 terminée, `best.pt` et `last.pt` écrits :
+
+![Epoch 1 : best.pt sauvegardé](docs/checkpoint_epoch1.png)
+
+Après l'interruption, l'entraînement reprend à l'epoch 2 au lieu de recommencer :
+
+![Reprise à l'epoch 2](docs/checkpoint_reprise.png)
+
+Le F1 de l'epoch 1 (0.022) est faible, et c'est normal. On est encore dans le warm-up : le taux d'apprentissage monte progressivement pendant les 10 premiers % des étapes. Les messages `UNEXPECTED` et `MISSING` de transformers sont attendus aussi. La tête de pré-entraînement de BERT est jetée, et la tête de classification (20 tags) est créée.
+
+## API de prédiction (FastAPI)
+
+L'API sert le **modèle ML** : il a le même F1 macro que BERT, mais il est environ 4 fois plus rapide et beaucoup plus léger.
+
+Lancer depuis la racine du projet :
+
+```bash
+uvicorn api.main:app --reload
+```
+
+Puis ouvrir **http://127.0.0.1:8000/docs** pour tester les routes dans le navigateur.
+
+| Route | Entrée | Sortie |
+|---|---|---|
+| `GET /health` | — | `{"status": "ok"}` |
+| `POST /predict` (single) | `{"title": "How to parse JSON in Python?"}` | le titre et ses 3 tags les plus probables, avec leur probabilité |
+| `POST /predict/batch` | `{"titles": ["…", "…"]}` (1 à 100 titres) | `{"results": [...]}`, un résultat par titre, dans le même ordre |
+
+Un titre vide ou un batch vide renvoie une erreur `422`.
+
+Exemple de réponse de `/predict` :
+
+```json
+{"title": "How to parse JSON in Python?",
+ "tags": [{"tag": "python", "proba": 0.969}, {"tag": "iphone", "proba": 0.004}, {"tag": "javascript", "proba": 0.004}]}
+```
+
+## Tests
+
+```bash
+python -m pytest -v
+```
+
+| Fichier | Ce qui est vérifié |
+|---|---|
+| `tests/test_data.py` | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique à celui du modèle livré |
+| `tests/test_predict.py` | 3 tags distincts parmi les 20 ; probabilités entre 0 et 1, triées ; batch identique au single |
+| `tests/test_api.py` | les routes `/health`, `/predict` et `/predict/batch` ; erreurs 422 |
+
 ## Relancer le POC
 
-Le notebook a été exécuté sur **Google Colab avec un GPU T4**. Sur CPU, le fine-tuning de BERT prend environ 1 h.
+Les résultats ci-dessus viennent d'une exécution sur **Google Colab avec un GPU T4**. Sur CPU, le fine-tuning de BERT prend environ 1 h. Grâce aux checkpoints, il peut être fait en plusieurs fois.
 
-- **Sur Colab** : déposer `stackoverflow_posts.csv` dans `MyDrive/Colab Notebooks/`, choisir un runtime GPU, puis tout exécuter. La première cellule monte le Drive.
-- **En local** : ignorer la cellule `drive.mount`, puis remplacer dans la configuration :
-  - `DATA_PATH` par `Path("../data/stackoverflow_posts.csv")` ;
-  - `MODELS_DIR` par `Path("../models")`.
+- **En local** (configuration actuelle) : les chemins pointent vers `../data/` et `../models/`. Ouvrir le notebook avec le kernel `.venv` et exécuter les cellules.
+- **Sur Colab** : décommenter la cellule `drive.mount`, déposer `stackoverflow_posts.csv` dans `MyDrive/Colab Notebooks/`, adapter `DATA_PATH` et `MODELS_DIR` en conséquence, puis choisir un runtime GPU.
+
+Pour réentraîner les modèles, préférer `python -m src.train` (voir plus haut). Le notebook garde l'ancien départage des égalités de `value_counts()`, donc ses résultats peuvent varier selon la version de pandas.
+
+⚠️ La cellule de sauvegarde (section 8) écrase `top_tags.json` et `test_results.csv`. Ne l'exécuter qu'après un entraînement complet.
 
 Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model/`. Les fichiers livrés ont été renommés avec le nom de l'autrice.
 
 ## Vers la production (prochaine étape)
 
-- Découper le notebook en package (`data`, `features`, `train`, `predict`) et écrire des tests
-- Faire un script d'entraînement reproductible
-- Exposer le modèle en micro-service : une API `/predict` qui renvoie le top 3 des tags
+- ✅ Checkpoints pour l'entraînement du modèle deep learning
+- ✅ API FastAPI : `/predict` (single) et `/predict/batch`, avec des tests
+- ✅ Code sorti du notebook dans le package `src/` (`data`, `train`, `predict`), réutilisé par l'API
+- ✅ Script d'entraînement reproductible : `python -m src.train`
+- ✅ Tests pytest : données, prédiction, API
+- Déploiement avec Streamlit (en réutilisant `src/predict.py`)
