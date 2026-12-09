@@ -1,6 +1,7 @@
 # POC : prédiction du tag principal d'un post Stack Overflow
 
-**🚀 Application en ligne : https://zhang-jade-tag-prediction.streamlit.app**
+**🚀 Application en ligne : https://zhang-jade-tag-prediction.streamlit.app**  
+**🔌 API en ligne : https://tag-prediction-zhang-jade.onrender.com/docs**
 
 POC réalisé dans le cadre du cours « From POC to Prod » (EPF). Le vocabulaire du projet est défini dans [`GLOSSARY.md`](GLOSSARY.md).
 
@@ -208,7 +209,9 @@ Exemple de réponse de `/predict` :
 
 ## Docker et déploiement de l'API sur Render
 
-L'API est empaquetée dans une image Docker. L'image contient seulement `src/`, `api/` et le modèle ML, avec les dépendances de `api/requirements.txt` : pas de torch, pas de BERT, pas de données.
+L'API est déployée sur Render : **https://tag-prediction-zhang-jade.onrender.com/docs**
+
+Elle est empaquetée dans une image Docker. L'image contient seulement `src/`, `api/` et le modèle ML, avec les dépendances de `api/requirements.txt` : pas de torch, pas de BERT, pas de données.
 
 ```bash
 docker build -t tag-prediction-api .
@@ -273,4 +276,4 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Tests pytest : données, prédiction, API
 - ✅ Application Streamlit (`app/streamlit_app.py`), qui réutilise `src/predict.py`
 - ✅ Déploiement sur Streamlit Community Cloud : https://zhang-jade-tag-prediction.streamlit.app
-- Image Docker de l'API, déployée sur Render
+- ✅ Image Docker de l'API, déployée sur Render : https://tag-prediction-zhang-jade.onrender.com/docs

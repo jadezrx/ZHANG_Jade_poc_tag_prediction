@@ -1,7 +1,7 @@
 # Blueprint Render : déploie l'API à partir du Dockerfile
 services:
   - type: web
-    name: tag-prediction-api
+    name: tag-prediction-zhang-jade
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
