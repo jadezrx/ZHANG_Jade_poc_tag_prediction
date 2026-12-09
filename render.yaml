@@ -1,5 +1,6 @@
-# Blueprint Render : déploie l'API à partir du Dockerfile
+# Blueprint Render : deux services Docker, l'API et le site qui l'appelle
 services:
+  # API FastAPI : /predict, /predict/batch, /tags, /health
   - type: web
     name: tag-prediction-zhang-jade
     runtime: docker
@@ -7,3 +8,16 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     autoDeploy: true
+
+  # Site Streamlit : envoie les titres à l'API ci-dessus
+  - type: web
+    name: tag-prediction-zhang-jade-app
+    runtime: docker
+    plan: free
+    dockerfilePath: ./app/Dockerfile
+    dockerContext: .
+    healthCheckPath: /_stcore/health
+    autoDeploy: true
+    envVars:
+      - key: API_URL
+        value: https://tag-prediction-zhang-jade.onrender.com

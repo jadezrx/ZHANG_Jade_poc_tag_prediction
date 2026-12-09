@@ -42,3 +42,9 @@ def test_empty_title_rejected():
 
 def test_empty_batch_rejected():
     assert client.post("/predict/batch", json={"titles": []}).status_code == 422
+
+
+def test_tags():
+    r = client.get("/tags")
+    assert r.status_code == 200
+    assert r.json() == top_tags

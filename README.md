@@ -21,7 +21,8 @@ Deux modèles sont livrés :
 │   ├── config.py                      # chemins, noms des modèles, hyperparamètres
 │   ├── data.py                        # chargement, tag principal, top 20, découpe train/val/test
 │   ├── train.py                       # script d'entraînement : python -m src.train ml|bert|all
-│   └── predict.py                     # TagPredictor : charge le modèle ML et prédit le top 3
+│   ├── predict.py                     # TagPredictor : charge le modèle ML et prédit le top 3
+│   └── api_client.py                  # ApiPredictor : même interface, mais la prédiction est faite par l'API
 ├── models/
 │   ├── checkpoints/                   # checkpoints de BERT : best.pt, last.pt (ignorés par git)
 │   ├── ZHANG_Jade_ml_model.joblib     # modèle ML (pipeline scikit-learn)
@@ -30,7 +31,8 @@ Deux modèles sont livrés :
 │   └── test_results.csv               # métriques sur le jeu de test
 ├── app/
 │   ├── streamlit_app.py               # application Streamlit (un titre ou plusieurs)
-│   └── requirements.txt               # dépendances légères de l'app, pour Streamlit Cloud
+│   ├── Dockerfile                     # image Docker du site (Render)
+│   └── requirements.txt               # dépendances légères de l'app
 ├── api/
 │   ├── main.py                        # API FastAPI : /health, /predict, /predict/batch (utilise src/predict.py)
 │   └── requirements.txt               # dépendances légères de l'API, pour l'image Docker
@@ -38,11 +40,12 @@ Deux modèles sont livrés :
 │   ├── test_data.py                   # tag principal, top 20, découpe stratifiée
 │   ├── test_predict.py                # 3 tags parmi les 20, probabilités triées
 │   ├── test_api.py                    # routes de l'API
+│   ├── test_api_client.py             # le client de l'API donne les mêmes résultats que le modèle local
 │   └── test_app.py                    # application Streamlit
 ├── docs/                              # captures de la démo des checkpoints
 ├── Dockerfile                         # image Docker de l'API
 ├── .dockerignore
-├── render.yaml                        # déploiement de l'API sur Render
+├── render.yaml                        # déploiement sur Render : l'API et le site
 ├── GLOSSARY.md
 └── requirements.txt
 ```
@@ -195,6 +198,7 @@ Puis ouvrir **http://127.0.0.1:8000/docs** pour tester les routes dans le naviga
 | Route | Entrée | Sortie |
 |---|---|---|
 | `GET /health` | — | `{"status": "ok"}` |
+| `GET /tags` | — | la liste des 20 tags reconnus |
 | `POST /predict` (single) | `{"title": "How to parse JSON in Python?"}` | le titre et ses 3 tags les plus probables, avec leur probabilité |
 | `POST /predict/batch` | `{"titles": ["…", "…"]}` (1 à 100 titres) | `{"results": [...]}`, un résultat par titre, dans le même ordre |
 
@@ -207,7 +211,18 @@ Exemple de réponse de `/predict` :
  "tags": [{"tag": "python", "proba": 0.969}, {"tag": "iphone", "proba": 0.004}, {"tag": "javascript", "proba": 0.004}]}
 ```
 
-## Docker et déploiement de l'API sur Render
+## Docker et déploiement sur Render
+
+Deux services sont déployés sur Render, chacun avec son image Docker :
+
+| Service | Image | URL |
+|---|---|---|
+| **API** FastAPI | `Dockerfile` | https://tag-prediction-zhang-jade.onrender.com/docs |
+| **Site** Streamlit | `app/Dockerfile` | https://tag-prediction-zhang-jade-app.onrender.com |
+
+Le site ne charge pas le modèle : il envoie les titres à l'API (variable d'environnement `API_URL`, définie dans `render.yaml`). C'est une architecture en micro-services : on peut mettre à jour le modèle (l'API) sans toucher au site, et inversement. Sans `API_URL` (en local, sur Streamlit Cloud, dans les tests), le site charge le modèle lui-même.
+
+### API
 
 L'API est déployée sur Render : **https://tag-prediction-zhang-jade.onrender.com/docs**
 
@@ -220,9 +235,20 @@ docker run -p 8000:8000 tag-prediction-api
 
 Puis ouvrir http://localhost:8000/docs.
 
-**Render** : *New → Blueprint*, puis choisir le dépôt. Render lit `render.yaml` et construit l'image à partir du `Dockerfile`, sur le plan gratuit. Il vérifie que le service tourne grâce à `/health`. Le port est fourni par Render dans la variable `PORT`.
+### Site
 
-Sur le plan gratuit, le service s'endort après environ 15 min sans requête. La requête suivante prend alors 30 à 60 s, le temps qu'il redémarre.
+```bash
+docker build -f app/Dockerfile -t tag-prediction-app .
+docker run -p 8501:8501 -e API_URL=https://tag-prediction-zhang-jade.onrender.com tag-prediction-app
+```
+
+Puis ouvrir http://localhost:8501. Sans `-e API_URL=...`, le site utilise le modèle inclus dans l'image.
+
+### Render
+
+*New → Blueprint*, puis choisir le dépôt. Render lit `render.yaml` et crée les deux services, sur le plan gratuit. Il vérifie qu'ils tournent grâce à `/health` (API) et `/_stcore/health` (site). Le port est fourni par Render dans la variable `PORT`.
+
+Sur le plan gratuit, chaque service s'endort après environ 15 min sans requête. La requête suivante prend alors 30 à 60 s, le temps qu'il redémarre. Si les deux dorment, le premier chargement du site peut prendre jusqu'à 2 min.
 
 ## Application Streamlit
 
@@ -251,7 +277,8 @@ python -m pytest -v
 |---|---|
 | `tests/test_data.py` | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique à celui du modèle livré |
 | `tests/test_predict.py` | 3 tags distincts parmi les 20 ; probabilités entre 0 et 1, triées ; batch identique au single |
-| `tests/test_api.py` | les routes `/health`, `/predict` et `/predict/batch` ; erreurs 422 |
+| `tests/test_api.py` | les routes `/health`, `/tags`, `/predict` et `/predict/batch` ; erreurs 422 |
+| `tests/test_api_client.py` | le client de l'API (utilisé par le site sur Render) donne les mêmes tags que le modèle chargé en local |
 | `tests/test_app.py` | l'app démarre ; prédiction d'un titre et de plusieurs titres |
 
 ## Relancer le POC
@@ -276,4 +303,5 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Tests pytest : données, prédiction, API
 - ✅ Application Streamlit (`app/streamlit_app.py`), qui réutilise `src/predict.py`
 - ✅ Déploiement sur Streamlit Community Cloud : https://zhang-jade-tag-prediction.streamlit.app
-- ✅ Image Docker de l'API, déployée sur Render : https://tag-prediction-zhang-jade.onrender.com/docs
+- ✅ API déployée sur Render (Docker) : https://tag-prediction-zhang-jade.onrender.com/docs
+- Site déployé sur Render (Docker), qui appelle l'API : https://tag-prediction-zhang-jade-app.onrender.com

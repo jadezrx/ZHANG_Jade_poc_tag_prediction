@@ -27,3 +27,11 @@ def test_batch_prediction():
     table = at.dataframe[0].value
     assert table["titre"].tolist() == ["SELECT with JOIN in MySQL", "Android RecyclerView not showing"]
     assert list(table.columns) == ["titre", "tag 1", "tag 2", "tag 3"]
+
+
+def test_api_down_shows_error(monkeypatch):
+    # une API injoignable doit donner un message clair, pas une erreur Python
+    monkeypatch.setenv("API_URL", "http://127.0.0.1:9")
+    at = AppTest.from_file(APP).run(timeout=60)
+    assert not at.exception
+    assert "ne répond pas" in at.error[0].value

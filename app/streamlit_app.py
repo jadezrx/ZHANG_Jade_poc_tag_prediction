@@ -2,7 +2,11 @@
 
 Lancer depuis la racine du projet :
     streamlit run app/streamlit_app.py
+
+Si la variable d'environnement API_URL est définie (sur Render), l'app appelle l'API de prédiction.
+Sinon, elle charge le modèle ML elle-même (en local, sur Streamlit Cloud, dans les tests).
 """
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +15,10 @@ import streamlit as st
 
 # Streamlit n'ajoute que le dossier app/ au chemin d'import : on ajoute la racine pour importer src/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src.api_client import ApiPredictor  # noqa: E402
 from src.predict import TagPredictor  # noqa: E402
+
+API_URL = os.environ.get("API_URL")
 
 MAX_LEN = 300       # mêmes limites que l'API
 MAX_BATCH = 100
@@ -20,13 +27,22 @@ TOP_N = 3
 st.set_page_config(page_title="Stack Overflow tag prediction", page_icon="🏷️")
 
 
-@st.cache_resource
-def load_predictor() -> TagPredictor:
-    """Chargé une seule fois, puis partagé entre toutes les sessions."""
+@st.cache_resource(show_spinner="Chargement du modèle (ou réveil de l'API, jusqu'à 1 min)…")
+def load_predictor(api_url: str | None):
+    """Créé une seule fois par valeur de api_url, puis partagé entre toutes les sessions."""
+    if api_url:
+        predictor = ApiPredictor(api_url)
+        predictor.tags          # premier appel : réveille l'API si elle dort
+        return predictor
     return TagPredictor()
 
 
-predictor = load_predictor()
+try:
+    predictor = load_predictor(API_URL)
+except Exception as exc:     # API injoignable, en erreur, ou ancienne version sans /tags
+    st.error(f"L'API de prédiction ne répond pas correctement ({API_URL}). Réessaie dans une minute.")
+    st.caption(f"Détail : {exc}")
+    st.stop()
 
 # ---------------------------------------------------------------- barre latérale
 with st.sidebar:
@@ -37,6 +53,8 @@ with st.sidebar:
                 "- **Accuracy** : 54.6 %\n"
                 "- **Top-3 accuracy** : 72.5 %")
     st.caption("Le bon tag est donc dans les 3 propositions environ 7 fois sur 10.")
+    if API_URL:
+        st.caption(f"Prédictions faites par l'API : [{API_URL}/docs]({API_URL}/docs)")
     with st.expander(f"Les {len(predictor.tags)} tags reconnus"):
         st.write(", ".join(f"`{t}`" for t in predictor.tags))
 

@@ -55,6 +55,12 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/tags", response_model=list[str])
+def tags():
+    """Les 20 tags que le modèle sait reconnaître."""
+    return top_tags
+
+
 @app.post("/predict", response_model=Prediction)
 def predict(body: TitleIn):
     """Single : un titre -> ses 3 tags les plus probables."""

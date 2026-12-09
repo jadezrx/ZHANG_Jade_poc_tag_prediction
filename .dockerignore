@@ -1,4 +1,4 @@
-# Seuls src/, api/ et le modèle ML sont copiés dans l'image : on exclut le reste du contexte de build
+# Contexte de build commun aux deux images (API et site) : on exclut tout ce dont elles n'ont pas besoin
 .git/
 .venv/
 **/__pycache__/
@@ -6,7 +6,6 @@
 data/
 notebooks/
 docs/
-app/
 tests/
 models/ZHANG_Jade_bert_model/
 models/checkpoints/
