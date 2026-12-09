@@ -1,9 +1,23 @@
+import re
+
 import pytest
 from streamlit.testing.v1 import AppTest
 
 from src.registry import bert_available
 
 APP = "../app/streamlit_app.py"   # relatif à ce fichier de test
+
+
+def card_tags(at) -> list[str]:
+    """Les tags affichés dans les cartes de résultat, dans l'ordre."""
+    html = "".join(m.value for m in at.markdown if 'class="cards"' in m.value)
+    return re.findall(r'<span class="tag">([^<]+)</span>', html)
+
+
+def predict_single(at, title: str, timeout: int = 30):
+    at.text_input(key="title").input(title)
+    at.button[0].click().run(timeout=timeout)     # le bouton « Prédire » du formulaire
+    return at
 
 
 def test_app_loads():
@@ -14,22 +28,31 @@ def test_app_loads():
 
 def test_single_prediction():
     at = AppTest.from_file(APP).run(timeout=30)
-    at.text_input[0].input("How to parse JSON in Python?")
-    at.button[0].click().run(timeout=30)
+    predict_single(at, "How to parse JSON in Python?")
     assert not at.exception
-    texts = [p.proto.text for p in at.get("progress")]
-    assert len(texts) == 3
-    assert "`python`" in texts[0]
+    tags = card_tags(at)
+    assert len(tags) == 3
+    assert tags[0] == "python"
+
+
+def test_example_chip_predicts():
+    # une pastille d'exemple remplit le champ et lance la prédiction
+    at = AppTest.from_file(APP).run(timeout=30)
+    at.button(key="example_0").click().run(timeout=30)
+    assert not at.exception
+    assert at.text_input(key="title").value == "How to parse JSON in Python?"
+    assert card_tags(at)[0] == "python"
 
 
 def test_batch_prediction():
     at = AppTest.from_file(APP).run(timeout=30)
     at.text_area[0].input("SELECT with JOIN in MySQL\nAndroid RecyclerView not showing").run(timeout=30)
-    at.button[1].click().run(timeout=30)
+    at.button(key="predict_all").click().run(timeout=30)
     assert not at.exception
-    table = at.dataframe[0].value
-    assert table["titre"].tolist() == ["SELECT with JOIN in MySQL", "Android RecyclerView not showing"]
-    assert list(table.columns) == ["titre", "tag 1", "tag 2", "tag 3"]
+    [table] = [m.value for m in at.markdown if 'class="table-wrap"' in m.value]
+    assert re.findall(r"<th>([^<]+)</th>", table) == ["titre", "tag 1", "tag 2", "tag 3"]
+    titles = re.findall(r"<tr><td>([^<]+)</td>", table)
+    assert titles == ["SELECT with JOIN in MySQL", "Android RecyclerView not showing"]
 
 
 def test_api_down_shows_error(monkeypatch):
@@ -49,10 +72,9 @@ def test_model_selector_default_ml():
 def test_bert_selectable():
     at = AppTest.from_file(APP).run(timeout=30)
     at.selectbox[0].select("bert").run(timeout=120)
-    at.text_input[0].input("How to parse JSON in Python?")
-    at.button[0].click().run(timeout=120)
+    predict_single(at, "How to parse JSON in Python?", timeout=120)
     assert not at.exception
-    assert "`python`" in at.get("progress")[0].proto.text
+    assert card_tags(at)[0] == "python"
 
 
 def test_api_mode_shows_nothing_above_title(monkeypatch):
@@ -69,6 +91,5 @@ def test_api_mode_shows_nothing_above_title(monkeypatch):
     at = AppTest.from_file(APP).run(timeout=30)
     assert not at.exception
     assert not at.main.get("json")
-    at.text_input[0].input("How to parse JSON in Python?")
-    at.button[0].click().run(timeout=30)
-    assert "`python`" in at.get("progress")[0].proto.text
+    predict_single(at, "How to parse JSON in Python?")
+    assert card_tags(at)[0] == "python"

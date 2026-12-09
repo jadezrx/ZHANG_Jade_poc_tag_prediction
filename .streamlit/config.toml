@@ -1,0 +1,9 @@
+# Thème « nuit étoilée » de l'app. Streamlit lit ce fichier dans le dossier d'où il est lancé (la racine du projet,
+# en local, sur Streamlit Cloud et dans l'image Docker). Le décor animé et les cartes sont dans app/theme.py.
+[theme]
+base = "dark"
+primaryColor = "#F7D774"
+backgroundColor = "#0B1026"
+secondaryBackgroundColor = "#141C3A"
+textColor = "#E8ECF8"
+font = "sans serif"
