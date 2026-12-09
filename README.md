@@ -21,7 +21,8 @@ Deux modèles sont livrés :
 │   ├── config.py                      # chemins, noms des modèles, hyperparamètres
 │   ├── data.py                        # chargement, tag principal, top 20, découpe train/val/test
 │   ├── train.py                       # script d'entraînement : python -m src.train ml|bert|all
-│   ├── predict.py                     # TagPredictor : charge le modèle ML et prédit le top 3
+│   ├── predict.py                     # TagPredictor (ML) et BertPredictor (BERT) : prédisent le top 3
+│   ├── registry.py                    # catalogue des modèles disponibles (ML, et BERT si torch est installé)
 │   └── api_client.py                  # ApiPredictor : même interface, mais la prédiction est faite par l'API
 ├── models/
 │   ├── checkpoints/                   # checkpoints de BERT : best.pt, last.pt (ignorés par git)
@@ -34,11 +35,12 @@ Deux modèles sont livrés :
 │   ├── Dockerfile                     # image Docker du site (Render)
 │   └── requirements.txt               # dépendances légères de l'app
 ├── api/
-│   ├── main.py                        # API FastAPI : /health, /predict, /predict/batch (utilise src/predict.py)
+│   ├── main.py                        # API FastAPI : /health, /tags, /models, /predict, /predict/batch
 │   └── requirements.txt               # dépendances légères de l'API, pour l'image Docker
 ├── tests/
 │   ├── test_data.py                   # tag principal, top 20, découpe stratifiée
 │   ├── test_predict.py                # 3 tags parmi les 20, probabilités triées
+│   ├── test_registry.py               # catalogue des modèles, ML et BERT prédisent
 │   ├── test_api.py                    # routes de l'API
 │   ├── test_api_client.py             # le client de l'API donne les mêmes résultats que le modèle local
 │   └── test_app.py                    # application Streamlit
@@ -185,7 +187,7 @@ Le F1 de l'epoch 1 (0.022) est faible, et c'est normal. On est encore dans le wa
 
 ## API de prédiction (FastAPI)
 
-L'API sert le **modèle ML** : il a le même F1 macro que BERT, mais il est environ 4 fois plus rapide et beaucoup plus léger.
+Par défaut, l'API sert le **modèle ML** livré : il a le même F1 macro que BERT, mais il est environ 4 fois plus rapide et beaucoup plus léger. Le modèle BERT se choisit avec le champ `"model": "bert"` (liste dans `GET /models`). Il n'y apparaît que si torch et transformers sont installés : en local, pas dans l'image Docker.
 
 Lancer depuis la racine du projet :
 
@@ -199,10 +201,11 @@ Puis ouvrir **http://127.0.0.1:8000/docs** pour tester les routes dans le naviga
 |---|---|---|
 | `GET /health` | — | `{"status": "ok"}` |
 | `GET /tags` | — | la liste des 20 tags reconnus |
-| `POST /predict` (single) | `{"title": "How to parse JSON in Python?"}` | le titre et ses 3 tags les plus probables, avec leur probabilité |
-| `POST /predict/batch` | `{"titles": ["…", "…"]}` (1 à 100 titres) | `{"results": [...]}`, un résultat par titre, dans le même ordre |
+| `GET /models` | — | les modèles disponibles : clé, nom, description, métriques de test |
+| `POST /predict` (single) | `{"title": "How to parse JSON in Python?"}`, et en option `"model": "bert"` | le titre et ses 3 tags les plus probables, avec leur probabilité |
+| `POST /predict/batch` | `{"titles": ["…", "…"]}` (1 à 100 titres), et en option `"model"` | `{"results": [...]}`, un résultat par titre, dans le même ordre |
 
-Un titre vide ou un batch vide renvoie une erreur `422`.
+Un titre vide ou un batch vide renvoie une erreur `422`, un modèle inconnu une erreur `404`.
 
 Exemple de réponse de `/predict` :
 
@@ -242,7 +245,7 @@ docker build -f app/Dockerfile -t tag-prediction-app .
 docker run -p 8501:8501 -e API_URL=https://tag-prediction-zhang-jade.onrender.com tag-prediction-app
 ```
 
-Puis ouvrir http://localhost:8501. Sans `-e API_URL=...`, le site utilise le modèle inclus dans l'image.
+Puis ouvrir http://localhost:8501. Sans `-e API_URL=...`, le site utilise le modèle ML inclus dans l'image.
 
 ### Render
 
@@ -252,7 +255,7 @@ Sur le plan gratuit, chaque service s'endort après environ 15 min sans requête
 
 ## Application Streamlit
 
-L'application sert le même modèle ML que l'API, via `src/predict.py`. Elle est déployée sur Streamlit Community Cloud : **https://zhang-jade-tag-prediction.streamlit.app**
+L'application propose les mêmes modèles que l'API, via `src/registry.py`. Elle est déployée sur Streamlit Community Cloud : **https://zhang-jade-tag-prediction.streamlit.app**
 
 Pour la lancer en local :
 
@@ -264,6 +267,15 @@ L'application s'ouvre sur http://localhost:8501 et propose deux onglets :
 
 - **Un titre** : les 3 tags les plus probables, avec leur probabilité ;
 - **Plusieurs titres** : un titre par ligne, ou un CSV avec une colonne `title` (jusqu'à 100 titres). Le résultat s'affiche dans un tableau téléchargeable en CSV.
+
+Le **modèle** se choisit dans la barre latérale, qui affiche sa description et ses scores sur le jeu de test. Ce sont les deux modèles du notebook :
+
+| Modèle | Où |
+|---|---|
+| ML : TF-IDF mots + caractères, régression logistique | partout (par défaut) |
+| BERT : `bert-base-uncased` fine-tuné | en local, si torch et transformers sont installés |
+
+BERT n'est pas en ligne : le plan gratuit de Render n'a que 512 Mo de RAM, moins que torch et bert-base réunis, et `app/requirements.txt` reste léger pour Streamlit Cloud.
 
 **Déploiement sur Streamlit Community Cloud** : *Create app*, choisir le dépôt et la branche `main`, puis indiquer `app/streamlit_app.py` comme fichier principal (*Main file path*). Streamlit Cloud installe `app/requirements.txt`, car ce fichier est à côté de l'app. Ce fichier est léger, sans torch ni transformers.
 
@@ -277,9 +289,10 @@ python -m pytest -v
 |---|---|
 | `tests/test_data.py` | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique à celui du modèle livré |
 | `tests/test_predict.py` | 3 tags distincts parmi les 20 ; probabilités entre 0 et 1, triées ; batch identique au single |
-| `tests/test_api.py` | les routes `/health`, `/tags`, `/predict` et `/predict/batch` ; erreurs 422 |
+| `tests/test_registry.py` | catalogue des modèles (ML livré en premier, métriques) ; chaque modèle prédit `python` sur un titre évident |
+| `tests/test_api.py` | les routes `/health`, `/tags`, `/models`, `/predict` et `/predict/batch` ; choix du modèle ; erreurs 422 et 404 |
 | `tests/test_api_client.py` | le client de l'API (utilisé par le site sur Render) donne les mêmes tags que le modèle chargé en local |
-| `tests/test_app.py` | l'app démarre ; prédiction d'un titre et de plusieurs titres |
+| `tests/test_app.py` | l'app démarre ; prédiction d'un titre et de plusieurs titres ; choix du modèle |
 
 ## Relancer le POC
 
@@ -304,4 +317,5 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Application Streamlit (`app/streamlit_app.py`), qui réutilise `src/predict.py`
 - ✅ Déploiement sur Streamlit Community Cloud : https://zhang-jade-tag-prediction.streamlit.app
 - ✅ API déployée sur Render (Docker) : https://tag-prediction-zhang-jade.onrender.com/docs
+- ✅ Choix du modèle dans l'app et l'API (ML partout, BERT en local)
 - Site déployé sur Render (Docker), qui appelle l'API : https://tag-prediction-zhang-jade-app.onrender.com

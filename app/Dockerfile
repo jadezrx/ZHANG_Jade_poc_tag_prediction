@@ -14,7 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src/ src/
 COPY app/ app/
-COPY models/ZHANG_Jade_ml_model.joblib models/top_tags.json models/
+COPY models/ZHANG_Jade_ml_model.joblib models/top_tags.json models/test_results.csv models/
 
 RUN useradd --create-home appuser
 USER appuser

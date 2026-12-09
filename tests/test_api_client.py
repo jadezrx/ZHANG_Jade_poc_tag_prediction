@@ -36,3 +36,13 @@ def test_predict_same_as_local(remote, local):
 def test_predict_n(remote):
     [tags] = remote.predict(["How to parse JSON in Python?"], n=1)
     assert tags[0][0] == "python"
+
+
+def test_models_listed(remote):
+    assert remote.models()[0]["key"] == "ml"
+
+
+def test_predict_with_model(local):
+    ml = ApiPredictor("http://testserver", model="ml", client=TestClient(app))
+    got, expected = ml.predict(TITLES), local.predict(TITLES)
+    assert [[t for t, _ in r] for r in got] == [[t for t, _ in r] for r in expected]

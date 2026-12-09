@@ -4,7 +4,9 @@ Lancer depuis la racine du projet :
     streamlit run app/streamlit_app.py
 
 Si la variable d'environnement API_URL est définie (sur Render), l'app appelle l'API de prédiction.
-Sinon, elle charge le modèle ML elle-même (en local, sur Streamlit Cloud, dans les tests).
+Sinon, elle charge les modèles elle-même (en local, sur Streamlit Cloud, dans les tests).
+Le modèle se choisit dans la barre latérale. Le modèle BERT n'apparaît que si torch et transformers
+sont installés, donc en local seulement (pas dans app/requirements.txt ni dans l'API sur Render).
 """
 import os
 import sys
@@ -16,7 +18,7 @@ import streamlit as st
 # Streamlit n'ajoute que le dossier app/ au chemin d'import : on ajoute la racine pour importer src/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.api_client import ApiPredictor  # noqa: E402
-from src.predict import TagPredictor  # noqa: E402
+from src.registry import available_models, describe, load_predictor as load_local  # noqa: E402
 
 API_URL = os.environ.get("API_URL")
 
@@ -27,19 +29,27 @@ TOP_N = 3
 st.set_page_config(page_title="Stack Overflow tag prediction", page_icon="🏷️")
 
 
-@st.cache_resource(show_spinner="Chargement du modèle (ou réveil de l'API, jusqu'à 1 min)…")
-def load_predictor(api_url: str | None):
-    """Créé une seule fois par valeur de api_url, puis partagé entre toutes les sessions."""
+@st.cache_resource(show_spinner="Liste des modèles (ou réveil de l'API, jusqu'à 1 min)…")
+def load_catalog(api_url: str | None) -> list[dict]:
+    """Les modèles proposés : ceux de l'API, ou ceux trouvés dans models/. Le modèle ML en premier."""
     if api_url:
-        predictor = ApiPredictor(api_url)
-        predictor.tags          # premier appel : réveille l'API si elle dort
+        return ApiPredictor(api_url).models()      # premier appel : réveille l'API si elle dort
+    return [describe(m) for m in available_models()]
+
+
+@st.cache_resource(show_spinner="Chargement du modèle…")
+def load_predictor(api_url: str | None, key: str):
+    """Créé une seule fois par modèle, puis partagé entre toutes les sessions."""
+    if api_url:
+        predictor = ApiPredictor(api_url, model=key)
+        predictor.tags
         return predictor
-    return TagPredictor()
+    return load_local(next(m for m in available_models() if m.key == key))
 
 
 try:
-    predictor = load_predictor(API_URL)
-except Exception as exc:     # API injoignable, en erreur, ou ancienne version sans /tags
+    catalog = load_catalog(API_URL)
+except Exception as exc:     # API injoignable, en erreur, ou ancienne version sans /models
     st.error(f"L'API de prédiction ne répond pas correctement ({API_URL}). Réessaie dans une minute.")
     st.caption(f"Détail : {exc}")
     st.stop()
@@ -47,14 +57,34 @@ except Exception as exc:     # API injoignable, en erreur, ou ancienne version s
 # ---------------------------------------------------------------- barre latérale
 with st.sidebar:
     st.header("Le modèle")
-    st.write("TF-IDF (mots + caractères) et régression logistique, entraîné sur 2 289 titres Stack Overflow.")
-    st.markdown("Sur le jeu de test (491 posts) :\n"
-                "- **F1 macro** : 0.504\n"
-                "- **Accuracy** : 54.6 %\n"
-                "- **Top-3 accuracy** : 72.5 %")
-    st.caption("Le bon tag est donc dans les 3 propositions environ 7 fois sur 10.")
+    by_key = {m["key"]: m for m in catalog}
+    key = st.selectbox("Modèle utilisé", list(by_key), format_func=lambda k: by_key[k]["name"])
+    info = by_key[key]
+    st.write(info["description"])
+    metrics = info["metrics"]
+    if metrics:
+        lines = [f"- **F1 macro** : {metrics['f1_macro']:.3f}",
+                 f"- **Accuracy** : {metrics['accuracy']:.1%}",
+                 f"- **Top-3 accuracy** : {metrics['top3_accuracy']:.1%}"]
+        if "latence_ms_par_titre" in metrics:
+            lines.append(f"- **Latence** : {metrics['latence_ms_par_titre']:.1f} ms par titre")
+        st.markdown("Sur le jeu de test (491 posts) :\n" + "\n".join(lines))
+        st.caption(f"Le bon tag est dans les 3 propositions environ {round(metrics['top3_accuracy'] * 10)} fois sur 10. "
+                   "Latence : temps moyen pour prédire un titre, mesuré lors de l'évaluation.")
+    if not any(m["family"] == "bert" for m in catalog):
+        st.caption("Le modèle BERT (deep learning) n'est proposé qu'en local : "
+                   "torch est trop lourd pour les hébergements gratuits.")
     if API_URL:
         st.caption(f"Prédictions faites par l'API : [{API_URL}/docs]({API_URL}/docs)")
+
+try:
+    predictor = load_predictor(API_URL, key)
+except Exception as exc:
+    st.error(f"Impossible de charger le modèle {info['name']}.")
+    st.caption(f"Détail : {exc}")
+    st.stop()
+
+with st.sidebar:
     with st.expander(f"Les {len(predictor.tags)} tags reconnus"):
         st.write(", ".join(f"`{t}`" for t in predictor.tags))
 

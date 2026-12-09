@@ -202,7 +202,7 @@ def main(argv=None):
     train_df, val_df, test_df, top_tags = load_dataset()
     print(f"train {len(train_df)} | val {len(val_df)} | test {len(test_df)} | {len(top_tags)} tags")
     args.models_dir.mkdir(parents=True, exist_ok=True)
-    (args.models_dir / config.TOP_TAGS_FILE).write_text(json.dumps(top_tags, indent=2))
+    (args.models_dir / config.TOP_TAGS_FILE).write_text(json.dumps(top_tags, indent=2), newline="\n")
 
     results = {}
     if args.model in ("ml", "all"):

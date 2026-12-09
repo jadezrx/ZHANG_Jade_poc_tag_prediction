@@ -1,4 +1,4 @@
-# Dépendances de l'API seule (image Docker) : pas de torch ni de transformers, l'API n'utilise que le modèle ML.
+# Dépendances de l'API seule (image Docker) : pas de torch ni de transformers, en ligne, l'API ne sert que le modèle ML (BERT : en local).
 fastapi==0.165.2
 uvicorn==0.56.0
 scikit-learn==1.6.1

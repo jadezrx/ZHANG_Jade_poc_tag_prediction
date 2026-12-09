@@ -1,4 +1,7 @@
+import pytest
 from streamlit.testing.v1 import AppTest
+
+from src.registry import bert_available
 
 APP = "../app/streamlit_app.py"   # relatif à ce fichier de test
 
@@ -35,3 +38,18 @@ def test_api_down_shows_error(monkeypatch):
     at = AppTest.from_file(APP).run(timeout=60)
     assert not at.exception
     assert "ne répond pas" in at.error[0].value
+
+
+def test_model_selector_default_ml():
+    at = AppTest.from_file(APP).run(timeout=30)
+    assert at.selectbox[0].value == "ml"
+
+
+@pytest.mark.skipif(not bert_available(), reason="torch / transformers absents")
+def test_bert_selectable():
+    at = AppTest.from_file(APP).run(timeout=30)
+    at.selectbox[0].select("bert").run(timeout=120)
+    at.text_input[0].input("How to parse JSON in Python?")
+    at.button[0].click().run(timeout=120)
+    assert not at.exception
+    assert "`python`" in at.get("progress")[0].proto.text

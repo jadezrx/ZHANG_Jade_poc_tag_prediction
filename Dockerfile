@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Code et modèle ML (BERT, données et notebooks sont exclus par .dockerignore)
 COPY src/ src/
 COPY api/ api/
-COPY models/ZHANG_Jade_ml_model.joblib models/top_tags.json models/
+COPY models/ZHANG_Jade_ml_model.joblib models/top_tags.json models/test_results.csv models/
 
 # L'API ne tourne pas en root
 RUN useradd --create-home appuser

@@ -48,3 +48,23 @@ def test_tags():
     r = client.get("/tags")
     assert r.status_code == 200
     assert r.json() == top_tags
+
+
+def test_models():
+    r = client.get("/models")
+    assert r.status_code == 200
+    keys = [m["key"] for m in r.json()]
+    assert keys[0] == "ml"
+    assert set(keys) <= {"ml", "bert"}
+
+
+def test_explicit_default_model():
+    title = "How to parse JSON in Python?"
+    default = client.post("/predict", json={"title": title}).json()
+    explicit = client.post("/predict", json={"title": title, "model": "ml"}).json()
+    assert default == explicit
+
+
+def test_unknown_model():
+    r = client.post("/predict", json={"title": "How to parse JSON in Python?", "model": "nope"})
+    assert r.status_code == 404
