@@ -1,5 +1,7 @@
 # POC : prédiction du tag principal d'un post Stack Overflow
 
+**🚀 Application en ligne : https://zhang-jade-tag-prediction.streamlit.app**
+
 POC réalisé dans le cadre du cours « From POC to Prod » (EPF). Le vocabulaire du projet est défini dans [`GLOSSARY.md`](GLOSSARY.md).
 
 Deux modèles sont livrés :
@@ -202,7 +204,9 @@ Exemple de réponse de `/predict` :
 
 ## Application Streamlit
 
-L'application sert le même modèle ML que l'API, via `src/predict.py`.
+L'application sert le même modèle ML que l'API, via `src/predict.py`. Elle est déployée sur Streamlit Community Cloud : **https://zhang-jade-tag-prediction.streamlit.app**
+
+Pour la lancer en local :
 
 ```bash
 streamlit run app/streamlit_app.py
@@ -249,4 +253,4 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Script d'entraînement reproductible : `python -m src.train`
 - ✅ Tests pytest : données, prédiction, API
 - ✅ Application Streamlit (`app/streamlit_app.py`), qui réutilise `src/predict.py`
-- Déploiement sur Streamlit Community Cloud
+- ✅ Déploiement sur Streamlit Community Cloud : https://zhang-jade-tag-prediction.streamlit.app
