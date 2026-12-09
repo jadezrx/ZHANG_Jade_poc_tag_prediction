@@ -1,0 +1,14 @@
+# Seuls src/, api/ et le modèle ML sont copiés dans l'image : on exclut le reste du contexte de build
+.git/
+.venv/
+**/__pycache__/
+.pytest_cache/
+data/
+notebooks/
+docs/
+app/
+tests/
+models/ZHANG_Jade_bert_model/
+models/checkpoints/
+*.pdf
+*.md

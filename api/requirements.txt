@@ -1,0 +1,6 @@
+# Dépendances de l'API seule (image Docker) : pas de torch ni de transformers, l'API n'utilise que le modèle ML.
+fastapi==0.165.2
+uvicorn==0.56.0
+scikit-learn==1.6.1
+numpy==2.5.5
+joblib==1.6.0

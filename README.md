@@ -31,13 +31,17 @@ Deux modèles sont livrés :
 │   ├── streamlit_app.py               # application Streamlit (un titre ou plusieurs)
 │   └── requirements.txt               # dépendances légères de l'app, pour Streamlit Cloud
 ├── api/
-│   └── main.py                        # API FastAPI : /health, /predict, /predict/batch (utilise src/predict.py)
+│   ├── main.py                        # API FastAPI : /health, /predict, /predict/batch (utilise src/predict.py)
+│   └── requirements.txt               # dépendances légères de l'API, pour l'image Docker
 ├── tests/
 │   ├── test_data.py                   # tag principal, top 20, découpe stratifiée
 │   ├── test_predict.py                # 3 tags parmi les 20, probabilités triées
 │   ├── test_api.py                    # routes de l'API
 │   └── test_app.py                    # application Streamlit
 ├── docs/                              # captures de la démo des checkpoints
+├── Dockerfile                         # image Docker de l'API
+├── .dockerignore
+├── render.yaml                        # déploiement de l'API sur Render
 ├── GLOSSARY.md
 └── requirements.txt
 ```
@@ -202,6 +206,21 @@ Exemple de réponse de `/predict` :
  "tags": [{"tag": "python", "proba": 0.969}, {"tag": "iphone", "proba": 0.004}, {"tag": "javascript", "proba": 0.004}]}
 ```
 
+## Docker et déploiement de l'API sur Render
+
+L'API est empaquetée dans une image Docker. L'image contient seulement `src/`, `api/` et le modèle ML, avec les dépendances de `api/requirements.txt` : pas de torch, pas de BERT, pas de données.
+
+```bash
+docker build -t tag-prediction-api .
+docker run -p 8000:8000 tag-prediction-api
+```
+
+Puis ouvrir http://localhost:8000/docs.
+
+**Render** : *New → Blueprint*, puis choisir le dépôt. Render lit `render.yaml` et construit l'image à partir du `Dockerfile`, sur le plan gratuit. Il vérifie que le service tourne grâce à `/health`. Le port est fourni par Render dans la variable `PORT`.
+
+Sur le plan gratuit, le service s'endort après environ 15 min sans requête. La requête suivante prend alors 30 à 60 s, le temps qu'il redémarre.
+
 ## Application Streamlit
 
 L'application sert le même modèle ML que l'API, via `src/predict.py`. Elle est déployée sur Streamlit Community Cloud : **https://zhang-jade-tag-prediction.streamlit.app**
@@ -254,3 +273,4 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Tests pytest : données, prédiction, API
 - ✅ Application Streamlit (`app/streamlit_app.py`), qui réutilise `src/predict.py`
 - ✅ Déploiement sur Streamlit Community Cloud : https://zhang-jade-tag-prediction.streamlit.app
+- Image Docker de l'API, déployée sur Render
