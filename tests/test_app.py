@@ -1,0 +1,29 @@
+from streamlit.testing.v1 import AppTest
+
+APP = "../app/streamlit_app.py"   # relatif à ce fichier de test
+
+
+def test_app_loads():
+    at = AppTest.from_file(APP).run(timeout=30)
+    assert not at.exception
+    assert len(at.tabs) == 2
+
+
+def test_single_prediction():
+    at = AppTest.from_file(APP).run(timeout=30)
+    at.text_input[0].input("How to parse JSON in Python?")
+    at.button[0].click().run(timeout=30)
+    assert not at.exception
+    texts = [p.proto.text for p in at.get("progress")]
+    assert len(texts) == 3
+    assert "`python`" in texts[0]
+
+
+def test_batch_prediction():
+    at = AppTest.from_file(APP).run(timeout=30)
+    at.text_area[0].input("SELECT with JOIN in MySQL\nAndroid RecyclerView not showing").run(timeout=30)
+    at.button[1].click().run(timeout=30)
+    assert not at.exception
+    table = at.dataframe[0].value
+    assert table["titre"].tolist() == ["SELECT with JOIN in MySQL", "Android RecyclerView not showing"]
+    assert list(table.columns) == ["titre", "tag 1", "tag 2", "tag 3"]

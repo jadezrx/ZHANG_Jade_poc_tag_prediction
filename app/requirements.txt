@@ -1,0 +1,7 @@
+# Dépendances de l'app Streamlit seule (Streamlit Cloud lit ce fichier, à côté de streamlit_app.py).
+# Pas de torch ni de transformers : l'app n'utilise que le modèle ML.
+streamlit==1.68.0
+scikit-learn==1.6.1
+pandas==3.1.1
+numpy==2.5.5
+joblib==1.6.0

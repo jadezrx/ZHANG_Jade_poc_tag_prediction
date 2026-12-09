@@ -25,12 +25,16 @@ Deux modèles sont livrés :
 │   ├── ZHANG_Jade_bert_model/         # modèle DL (BERT + tokenizer, poids via Git LFS)
 │   ├── top_tags.json                  # les 20 tags, dans l'ordre des classes
 │   └── test_results.csv               # métriques sur le jeu de test
+├── app/
+│   ├── streamlit_app.py               # application Streamlit (un titre ou plusieurs)
+│   └── requirements.txt               # dépendances légères de l'app, pour Streamlit Cloud
 ├── api/
 │   └── main.py                        # API FastAPI : /health, /predict, /predict/batch (utilise src/predict.py)
 ├── tests/
 │   ├── test_data.py                   # tag principal, top 20, découpe stratifiée
 │   ├── test_predict.py                # 3 tags parmi les 20, probabilités triées
-│   └── test_api.py                    # routes de l'API
+│   ├── test_api.py                    # routes de l'API
+│   └── test_app.py                    # application Streamlit
 ├── docs/                              # captures de la démo des checkpoints
 ├── GLOSSARY.md
 └── requirements.txt
@@ -196,6 +200,21 @@ Exemple de réponse de `/predict` :
  "tags": [{"tag": "python", "proba": 0.969}, {"tag": "iphone", "proba": 0.004}, {"tag": "javascript", "proba": 0.004}]}
 ```
 
+## Application Streamlit
+
+L'application sert le même modèle ML que l'API, via `src/predict.py`.
+
+```bash
+streamlit run app/streamlit_app.py
+```
+
+L'application s'ouvre sur http://localhost:8501 et propose deux onglets :
+
+- **Un titre** : les 3 tags les plus probables, avec leur probabilité ;
+- **Plusieurs titres** : un titre par ligne, ou un CSV avec une colonne `title` (jusqu'à 100 titres). Le résultat s'affiche dans un tableau téléchargeable en CSV.
+
+**Déploiement sur Streamlit Community Cloud** : *Create app*, choisir le dépôt et la branche `main`, puis indiquer `app/streamlit_app.py` comme fichier principal (*Main file path*). Streamlit Cloud installe `app/requirements.txt`, car ce fichier est à côté de l'app. Ce fichier est léger, sans torch ni transformers.
+
 ## Tests
 
 ```bash
@@ -207,6 +226,7 @@ python -m pytest -v
 | `tests/test_data.py` | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique à celui du modèle livré |
 | `tests/test_predict.py` | 3 tags distincts parmi les 20 ; probabilités entre 0 et 1, triées ; batch identique au single |
 | `tests/test_api.py` | les routes `/health`, `/predict` et `/predict/batch` ; erreurs 422 |
+| `tests/test_app.py` | l'app démarre ; prédiction d'un titre et de plusieurs titres |
 
 ## Relancer le POC
 
@@ -228,4 +248,5 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Code sorti du notebook dans le package `src/` (`data`, `train`, `predict`), réutilisé par l'API
 - ✅ Script d'entraînement reproductible : `python -m src.train`
 - ✅ Tests pytest : données, prédiction, API
-- Déploiement avec Streamlit (en réutilisant `src/predict.py`)
+- ✅ Application Streamlit (`app/streamlit_app.py`), qui réutilise `src/predict.py`
+- Déploiement sur Streamlit Community Cloud
