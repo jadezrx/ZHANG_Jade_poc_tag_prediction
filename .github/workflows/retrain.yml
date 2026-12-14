@@ -87,7 +87,9 @@ jobs:
             tail -n 5 models/history.csv 2>/dev/null || echo "pas d'historique"
             echo '```'
             for f in data/rejected/*.errors.txt; do
-              [ -e "$f" ] && { echo "**Rejeté : $(basename "$f" .errors.txt).csv**"; echo; cat "$f"; echo; }
+              if [ -e "$f" ]; then
+                echo "**Rejeté : $(basename "$f" .errors.txt).csv**"; echo; cat "$f"; echo
+              fi
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
