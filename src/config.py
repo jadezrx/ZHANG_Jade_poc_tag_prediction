@@ -2,7 +2,9 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_PATH = ROOT / "data" / "stackoverflow_posts.csv"
+DATA_PATH = ROOT / "data" / "stackoverflow_posts.csv"   # données d'origine du POC
+INCOMING_DIR = ROOT / "data" / "incoming"              # dépôt : les nouveaux CSV arrivent ici
+ADDED_DIR = ROOT / "data" / "added"                    # CSV validés par le pipeline, utilisés à l'entraînement
 MODELS_DIR = ROOT / "models"
 
 # Noms des fichiers livrés dans models/
@@ -10,6 +12,8 @@ ML_MODEL_FILE = "ZHANG_Jade_ml_model.joblib"
 BERT_MODEL_DIR = "ZHANG_Jade_bert_model"
 TOP_TAGS_FILE = "top_tags.json"
 CHECKPOINTS_DIR = "checkpoints"
+METADATA_FILE = "metadata.json"     # version, date, données et scores du modèle ML en service
+HISTORY_FILE = "history.csv"        # une ligne par exécution du pipeline (champion contre challenger)
 
 # Données
 TOP_K = 20                    # nombre de tags principaux conservés
