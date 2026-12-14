@@ -14,19 +14,26 @@ Deux modèles sont livrés :
 
 ```
 ├── data/
-│   └── stackoverflow_posts.csv        # données brutes
+│   ├── stackoverflow_posts.csv        # données d'origine du POC
+│   ├── incoming/                      # dépôt : un nouveau CSV posé ici déclenche le pipeline
+│   ├── added/                         # CSV validés par le pipeline, utilisés à l'entraînement
+│   └── rejected/                      # CSV refusés, avec un .errors.txt qui explique pourquoi
 ├── notebooks/
 │   └── poc_tag_prediction.ipynb       # POC complet (exploration, comparaison), exécuté sur Colab (GPU T4)
 ├── src/
 │   ├── config.py                      # chemins, noms des modèles, hyperparamètres
 │   ├── data.py                        # chargement, tag principal, top 20, découpe train/val/test
 │   ├── train.py                       # script d'entraînement : python -m src.train ml|bert|all
+│   ├── collect.py                     # collecte de nouvelles questions (dump Stack Overflow) dans data/incoming/
+│   ├── pipeline.py                    # ingestion, réentraînement, champion contre challenger, promotion
 │   ├── predict.py                     # TagPredictor (ML) et BertPredictor (BERT) : prédisent le top 3
 │   ├── registry.py                    # catalogue des modèles disponibles (ML, et BERT si torch est installé)
 │   └── api_client.py                  # ApiPredictor : même interface, mais la prédiction est faite par l'API
 ├── models/
 │   ├── checkpoints/                   # checkpoints de BERT : best.pt, last.pt (ignorés par git)
-│   ├── ZHANG_Jade_ml_model.joblib     # modèle ML (pipeline scikit-learn)
+│   ├── ZHANG_Jade_ml_model.joblib     # modèle ML en service (pipeline scikit-learn)
+│   ├── metadata.json                  # version, date, données et scores du modèle ML en service
+│   ├── history.csv                    # une ligne par exécution du pipeline
 │   ├── ZHANG_Jade_bert_model/         # modèle DL (BERT + tokenizer, poids via Git LFS)
 │   ├── top_tags.json                  # les 20 tags, dans l'ordre des classes
 │   └── test_results.csv               # métriques sur le jeu de test
@@ -44,12 +51,14 @@ Deux modèles sont livrés :
 │   ├── test_api.py                    # routes de l'API
 │   ├── test_api_client.py             # le client de l'API donne les mêmes résultats que le modèle local
 │   └── test_app.py                    # application Streamlit
+├── .github/workflows/                 # CI (tests) et réentraînement automatique
 ├── docs/                              # captures de la démo des checkpoints
 ├── Dockerfile                         # image Docker de l'API
 ├── .dockerignore
 ├── render.yaml                        # déploiement sur Render : l'API et le site
 ├── GLOSSARY.md
-└── requirements.txt
+├── requirements.txt                   # tout (notebook, BERT, tests)
+└── requirements-ci.txt                # sans torch : CI et pipeline sur GitHub Actions
 ```
 
 ## Problème
@@ -112,6 +121,59 @@ Avec ces données, BERT n'apporte pas de gain clair. Pour la mise en production,
 
 - garder le modèle ML, plus léger et plus rapide ;
 - enrichir les données (corps du post, plus d'exemples) pour que BERT fasse vraiment la différence.
+
+## Mise à jour : plus de données, pipeline et automatisation
+
+La conclusion du POC était d'**enrichir les données**. C'est fait, et c'est maintenant automatique.
+
+### Plus de données
+
+`python -m src.collect --n 30000` a ajouté **30 000 questions** (janvier à février 2010), lues dans le dump public de Stack Overflow publié sur Hugging Face (`mikex86/stackoverflow-posts`, licence CC BY-SA). Seules les colonnes utiles sont téléchargées : `Id`, `PostTypeId`, `Title` et `Tags`.
+
+- **Même format** que le CSV d'origine (`post_id, tag_name, tag_position, title`), dans `data/incoming/`.
+- **Mêmes posts** : sur les 4 599 posts communs avec le CSV d'origine, le tag principal est identique dans 99 % des cas. L'écart vient des tags modifiés depuis.
+- **On prend la suite** : la collecte reprend après le plus grand `post_id` déjà connu, comme si de nouveaux posts venaient d'être publiés. Le résultat est reproductible.
+- **Les mêmes 20 tags** arrivent en tête, et on obtient 20 458 posts utilisables de plus, contre 3 271 avant (×7).
+
+L'API Stack Exchange a été écartée : elle limite les appels par IP (300 par jour sans clé), et elle était bloquée depuis cette machine.
+
+### Le pipeline (`python -m src.pipeline`)
+
+1. **Ingestion** : chaque CSV de `data/incoming/` est vérifié. Il faut les colonnes `post_id`, `tag_name`, `tag_position` et `title`, des entiers positifs, aucun titre ni tag vide, et un seul titre par post.
+   - Un fichier **valide** est nettoyé, débarrassé des posts déjà connus, puis déplacé dans `data/added/`.
+   - Un fichier **invalide** va dans `data/rejected/` avec un `.errors.txt`. Le pipeline continue, puis se termine avec le code 2.
+2. **Entraînement d'un challenger** sur toutes les données. Les **20 tags sont figés** (`models/top_tags.json`) : c'est le contrat de l'API.
+3. **Comparaison** : champion (modèle en service) contre challenger, en F1 macro sur le **même** jeu de test.
+4. **Promotion** seulement si le challenger est meilleur (`--force` pour passer outre). `models/metadata.json` est réécrit et une ligne est ajoutée à `models/history.csv`.
+
+**Découpe stable** : les posts d'origine gardent la découpe du POC, et les posts ajoutés sont répartis selon un hachage de leur `post_id` (70 / 15 / 15). Un post ne change jamais de jeu. Un modèle n'est donc jamais évalué sur des posts qui ont servi à entraîner le précédent.
+
+**Résultat du premier passage** (modèle v2, 16 575 posts d'entraînement au lieu de 2 289) :
+
+| Modèle ML | F1 macro, test complet (3 593 posts) | F1 macro, test d'origine (491) | Top-3, test d'origine |
+|---|---|---|---|
+| v1 (POC) | 0.534 | 0.504 | 0.725 |
+| **v2** | **0.609** | **0.536** | **0.819** |
+
+Le modèle ML v2 dépasse maintenant BERT (0.509 sur le test d'origine), qui n'a été entraîné que sur les données d'origine.
+
+### Automatisation (GitHub Actions)
+
+| Workflow | Quand | Ce qu'il fait |
+|---|---|---|
+| `ci.yml` | chaque push et chaque PR | `pytest` (sans torch : les tests de BERT sont sautés) |
+| `retrain.yml` | un CSV poussé dans `data/incoming/` sur `main` ; chaque lundi à 6 h UTC ; à la main (*Actions → Retrain → Run workflow*) | collecte (5 000 questions le lundi), pipeline, tests, puis commit de `data/` et `models/` sur `main` |
+
+Le commit du workflow déclenche le redéploiement de l'API et du site par Render (`autoDeploy: true`). On a donc la boucle complète : **nouveau fichier → validation → réentraînement → comparaison → mise en production**.
+
+**Ajouter un fichier** : sur GitHub, ouvrir `data/incoming/`, puis *Add file → Upload files*, et valider sur `main`. En local, c'est la même chose avec `git add data/incoming/mon_fichier.csv`, un commit et un push. Pour tout lancer sans GitHub : `python -m src.pipeline`.
+
+**Limites**
+
+- BERT n'est **pas** réentraîné automatiquement : environ 1 h sur le CPU d'un runner, et 440 Mo de poids. Il se réentraîne à la main (`python -m src.train bert`, de préférence sur GPU).
+- Chaque promotion ajoute environ 23 Mo de modèle à l'historique git.
+- GitHub suspend les workflows planifiés d'un dépôt sans activité pendant 60 jours.
+- L'entraînement prend environ 6 min aujourd'hui, et ce temps augmente avec les données.
 
 ## Installation
 
@@ -187,7 +249,7 @@ Le F1 de l'epoch 1 (0.022) est faible, et c'est normal. On est encore dans le wa
 
 ## API de prédiction (FastAPI)
 
-Par défaut, l'API sert le **modèle ML** livré : il a le même F1 macro que BERT, mais il est environ 4 fois plus rapide et beaucoup plus léger. Le modèle BERT se choisit avec le champ `"model": "bert"` (liste dans `GET /models`). Il n'y apparaît que si torch et transformers sont installés : en local, pas dans l'image Docker.
+Par défaut, l'API sert le **modèle ML en service**, celui que le pipeline a promu en dernier. Depuis la v2, il est meilleur que BERT, environ 4 fois plus rapide et beaucoup plus léger. Le modèle BERT se choisit avec le champ `"model": "bert"` (liste dans `GET /models`). Il n'y apparaît que si torch et transformers sont installés : en local, pas dans l'image Docker.
 
 Lancer depuis la racine du projet :
 
@@ -199,9 +261,9 @@ Puis ouvrir **http://127.0.0.1:8000/docs** pour tester les routes dans le naviga
 
 | Route | Entrée | Sortie |
 |---|---|---|
-| `GET /health` | — | `{"status": "ok"}` |
+| `GET /health` | — | `{"status": "ok", "model_version": 2}` |
 | `GET /tags` | — | la liste des 20 tags reconnus |
-| `GET /models` | — | les modèles disponibles : clé, nom, description, métriques de test |
+| `GET /models` | — | les modèles disponibles : clé, nom, description, métriques de test, version, date d'entraînement, nombre de posts d'entraînement et de test |
 | `POST /predict` (single) | `{"title": "How to parse JSON in Python?"}`, et en option `"model": "bert"` | le titre et ses 3 tags les plus probables, avec leur probabilité |
 | `POST /predict/batch` | `{"titles": ["…", "…"]}` (1 à 100 titres), et en option `"model"` | `{"results": [...]}`, un résultat par titre, dans le même ordre |
 
@@ -318,4 +380,8 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Déploiement sur Streamlit Community Cloud : https://zhang-jade-tag-prediction.streamlit.app
 - ✅ API déployée sur Render (Docker) : https://tag-prediction-zhang-jade.onrender.com/docs
 - ✅ Choix du modèle dans l'app et l'API (ML partout, BERT en local)
-- Site déployé sur Render (Docker), qui appelle l'API : https://tag-prediction-zhang-jade-app.onrender.com
+- ✅ Site déployé sur Render (Docker), qui appelle l'API : https://tag-prediction-zhang-jade-app.onrender.com
+- ✅ Plus de données : +30 000 questions (`src/collect.py`), modèle ML v2
+- ✅ Pipeline : dépôt d'un fichier, validation, réentraînement, champion contre challenger (`src/pipeline.py`)
+- ✅ Version du modèle exposée par l'API (`/health`, `/models`) et affichée dans le site
+- ✅ GitHub Actions : tests à chaque push, réentraînement automatique et redéploiement

@@ -1,0 +1,98 @@
+# Réentraînement automatique du modèle ML.
+#
+# Se déclenche :
+#   - quand un CSV est poussé dans data/incoming/ (par exemple : Add file > Upload files sur GitHub) ;
+#   - chaque lundi à 6 h UTC, après la collecte de nouvelles questions (src/collect.py) ;
+#   - à la main : onglet Actions > Retrain > Run workflow.
+#
+# Le pipeline valide les fichiers, réentraîne et ne garde le nouveau modèle que s'il est meilleur.
+# Les tests passent ensuite sur le résultat ; s'ils réussissent, les changements (data/, models/) sont
+# commités sur main, et Render redéploie l'API et le site (autoDeploy).
+name: Retrain
+
+on:
+  push:
+    branches: [main]
+    paths: ["data/incoming/**"]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      collect:
+        description: "Nombre de nouvelles questions à collecter avant le pipeline (0 = aucune)"
+        default: "0"
+      force:
+        description: "Promouvoir le challenger même s'il n'est pas meilleur"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: retrain
+  cancel-in-progress: false
+
+jobs:
+  retrain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
+
+      - name: Collecte de nouvelles questions
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.collect != '0')
+        run: python -m src.collect --n ${{ github.event_name == 'schedule' && '5000' || inputs.collect }}
+
+      - name: Pipeline (ingestion, réentraînement, champion contre challenger)
+        id: pipeline
+        run: |
+          set +e
+          python -m src.pipeline ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '--force' || '' }}
+          status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          # 0 : tout va bien ; 2 : un fichier rejeté (le reste a été traité) ; autre : arrêt en cours de route
+          [ "$status" = 0 ] || [ "$status" = 2 ]
+
+      - name: Tests sur le résultat
+        run: python -m pytest -q
+
+      - name: Commit des données et du modèle
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data models
+          if git diff --cached --quiet; then
+            echo "Rien à commiter."
+            exit 0
+          fi
+          version=$(python -c "import json; print(json.load(open('models/metadata.json'))['version'])")
+          git commit -m "Pipeline (exécution ${{ github.run_number }}) : données mises à jour, modèle ML en service v${version}"
+          git pull --rebase
+          git push
+
+      - name: Résumé
+        if: always()
+        run: |
+          {
+            echo "## Pipeline"
+            echo
+            echo '```'
+            tail -n 5 models/history.csv 2>/dev/null || echo "pas d'historique"
+            echo '```'
+            for f in data/rejected/*.errors.txt; do
+              [ -e "$f" ] && { echo "**Rejeté : $(basename "$f" .errors.txt).csv**"; echo; cat "$f"; echo; }
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Échec si un fichier a été rejeté
+        if: steps.pipeline.outputs.status != '0'
+        run: |
+          echo "::error::Un fichier déposé a été rejeté : voir data/rejected/ et le résumé du job."
+          exit 1

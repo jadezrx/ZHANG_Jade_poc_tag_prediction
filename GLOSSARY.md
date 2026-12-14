@@ -23,3 +23,12 @@ The classical machine learning model the deep learning model is compared against
 
 **Deep learning model**
 The fine-tuned transformer model (BERT family) that predicts the primary tag from the title.
+
+**Champion**
+The ML model currently in service (`models/ZHANG_Jade_ml_model.joblib`, described by `models/metadata.json`).
+
+**Challenger**
+A model just trained by the pipeline on all the data. It replaces the champion only if its macro F1 on the same test set is higher (promotion).
+
+**Incoming file**
+A CSV dropped in `data/incoming/`. The pipeline either adds it to `data/added/` or rejects it to `data/rejected/` with the reasons.

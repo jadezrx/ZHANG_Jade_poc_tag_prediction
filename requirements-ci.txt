@@ -1,0 +1,14 @@
+# Dépendances de la CI et du pipeline (GitHub Actions) : tout sauf torch, transformers et jupyter.
+# Sans torch, les tests de BERT sont sautés ; le pipeline ne réentraîne que le modèle ML.
+scikit-learn==1.6.1
+pandas==3.1.1
+numpy==2.5.5
+joblib==1.6.0
+pyarrow==26.0.1
+huggingface_hub==2.4.0
+fastapi==0.165.2
+uvicorn==0.56.0
+httpx==0.28.1
+pytest==9.2.0
+streamlit==1.68.0
+requests==2.34.2

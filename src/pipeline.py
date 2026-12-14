@@ -13,7 +13,8 @@ Depuis la racine du projet :
     python -m src.pipeline --retrain    # réentraîne même sans nouveau fichier
     python -m src.pipeline --force      # promeut le challenger même s'il n'est pas meilleur
 
-Code de sortie 1 si un fichier a été rejeté (le reste est quand même traité), 0 sinon.
+Code de sortie : 0 si tout va bien, 2 si un fichier a été rejeté (le reste est quand même traité).
+Toute autre valeur (1 : erreur Python) signifie que le pipeline s'est arrêté en cours de route.
 """
 import argparse
 import csv
@@ -31,6 +32,7 @@ from src.data import clean, data_files, load_all, load_full_dataset, load_raw, v
 from src.train import _round, evaluate, train_ml
 
 REJECTED_DIR = config.ROOT / "data" / "rejected"
+REJECTED_EXIT_CODE = 2
 HISTORY_COLUMNS = ["date", "champion_version", "champion_f1", "challenger_f1", "n_train", "n_test",
                    "new_files", "decision", "version"]
 
@@ -163,7 +165,7 @@ def main(argv=None) -> int:
         print("Aucune nouvelle donnée : pas de réentraînement.")
     if rejected:
         print(f"{len(rejected)} fichier(s) rejeté(s), voir data/rejected/", file=sys.stderr)
-        return 1
+        return REJECTED_EXIT_CODE
     return 0
 
 
