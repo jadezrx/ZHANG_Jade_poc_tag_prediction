@@ -12,6 +12,7 @@ import argparse
 import json
 import random
 import time
+import warnings
 from pathlib import Path
 
 import joblib
@@ -25,6 +26,9 @@ from sklearn.utils.class_weight import compute_class_weight
 
 from src import config
 from src.data import load_dataset
+
+# scikit-learn 1.6 passe une option `iprint` que les versions récentes de scipy ne connaissent plus : sans effet
+warnings.filterwarnings("ignore", message="Unknown solver options")
 
 
 def set_seed(seed: int = config.SEED):
@@ -78,7 +82,16 @@ def train_ml(train_df, val_df) -> Pipeline:
         if metrics["f1_macro"] > best_f1:
             best_pipe, best_f1 = pipe, metrics["f1_macro"]
     print(f"  => C retenu : {best_pipe.named_steps['clf'].C}")
-    return best_pipe
+    return slim(best_pipe)
+
+
+def slim(pipe: Pipeline) -> Pipeline:
+    """Vide `stop_words_` des TF-IDF : la liste des n-grammes écartés (min_df) ne sert pas à prédire,
+    mais elle grossit beaucoup le fichier .joblib quand les données augmentent."""
+    for _, vec in pipe.named_steps["features"].transformer_list:
+        if hasattr(vec, "stop_words_"):
+            vec.stop_words_ = None
+    return pipe
 
 
 # ---------------------------------------------------------------- modèle DL

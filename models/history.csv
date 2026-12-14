@@ -1,0 +1,2 @@
+date,champion_version,champion_f1,challenger_f1,n_train,n_test,new_files,decision,version
+2026-12-14T14:41:38+00:00,1,0.5338,0.6094,16575,3593,so_2008052_2132248.csv,promu,2
