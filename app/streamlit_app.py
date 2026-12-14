@@ -66,6 +66,10 @@ with st.sidebar:
     key = st.selectbox("Modèle utilisé", list(by_key), format_func=lambda k: by_key[k]["name"])
     info = by_key[key]
     st.write(info["description"])
+    if info.get("version"):
+        trained = f", entraîné le {info['trained_at'][:10]}" if info.get("trained_at") else ""
+        n_train = f" sur {info['n_train']:,} posts".replace(",", " ") if info.get("n_train") else ""
+        st.caption(f"Version {info['version']}{trained}{n_train}.")
     if not any(m["family"] == "bert" for m in catalog):
         st.markdown(theme.note_html("🪐 Le modèle BERT (deep learning) n'est proposé qu'en local : "
                                     "torch est trop lourd pour les hébergements gratuits."), unsafe_allow_html=True)
@@ -73,7 +77,8 @@ with st.sidebar:
     if metrics:
         st.markdown(theme.tiles_html(metrics), unsafe_allow_html=True)
         with st.expander("En savoir plus"):
-            st.write(f"Mesuré sur le jeu de test (491 posts). Le bon tag est dans les 3 propositions environ "
+            n_test = f" ({info['n_test']:,} posts)".replace(",", " ") if info.get("n_test") else ""
+            st.write(f"Mesuré sur le jeu de test{n_test}. Le bon tag est dans les 3 propositions environ "
                      f"{round(metrics['top3_accuracy'] * 10)} fois sur 10.")
             if "latence_ms_par_titre" in metrics:
                 st.write(f"Latence : {metrics['latence_ms_par_titre']:.1f} ms par titre en moyenne, "

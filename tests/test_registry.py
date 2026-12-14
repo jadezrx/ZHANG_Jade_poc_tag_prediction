@@ -17,7 +17,16 @@ def test_metrics_present():
 
 def test_describe_hides_path():
     d = describe(available_models(with_bert=False)[0])
-    assert set(d) == {"key", "name", "family", "description", "metrics"}
+    assert set(d) == {"key", "name", "family", "description", "metrics", "version", "trained_at", "n_train", "n_test"}
+
+
+def test_ml_details_come_from_metadata():
+    import json
+    from src.config import METADATA_FILE, MODELS_DIR
+    meta = json.loads((MODELS_DIR / METADATA_FILE).read_text(encoding="utf-8"))
+    d = describe(available_models(with_bert=False)[0])
+    assert d["version"] == meta["version"] and d["n_train"] == meta["n_train"]
+    assert d["metrics"] == meta["metrics"]
 
 
 def test_ml_predicts():

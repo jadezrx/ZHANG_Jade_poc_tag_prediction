@@ -8,7 +8,9 @@ client = TestClient(app)
 def test_health():
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok"}
+    body = r.json()
+    assert body["status"] == "ok"
+    assert isinstance(body["model_version"], int)
 
 
 def test_predict_single():
@@ -55,6 +57,8 @@ def test_models():
     assert r.status_code == 200
     keys = [m["key"] for m in r.json()]
     assert keys[0] == "ml"
+    ml = r.json()[0]
+    assert ml["version"] >= 1 and ml["n_train"] > 0 and ml["trained_at"]
     assert set(keys) <= {"ml", "bert"}
 
 

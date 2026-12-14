@@ -64,6 +64,10 @@ class ModelOut(BaseModel):
     family: str
     description: str
     metrics: dict[str, float]
+    version: int | None = Field(None, description="version du modèle (incrémentée à chaque promotion)")
+    trained_at: str | None = Field(None, description="date de l'entraînement (UTC, ISO 8601)")
+    n_train: int | None = Field(None, description="nombre de posts d'entraînement")
+    n_test: int | None = Field(None, description="nombre de posts du jeu de test des métriques")
 
 
 def to_prediction(title: str, tags: list[tuple[str, float]]) -> Prediction:
@@ -72,8 +76,8 @@ def to_prediction(title: str, tags: list[tuple[str, float]]) -> Prediction:
 
 @app.get("/health")
 def health():
-    """Vérifie que l'API tourne."""
-    return {"status": "ok"}
+    """Vérifie que l'API tourne, et donne la version du modèle par défaut (celui en service)."""
+    return {"status": "ok", "model_version": models[DEFAULT_MODEL].details.get("version")}
 
 
 @app.get("/tags", response_model=list[str])

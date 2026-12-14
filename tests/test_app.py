@@ -93,3 +93,13 @@ def test_api_mode_shows_nothing_above_title(monkeypatch):
     assert not at.main.get("json")
     predict_single(at, "How to parse JSON in Python?")
     assert card_tags(at)[0] == "python"
+
+
+def test_sidebar_shows_model_version():
+    import json
+
+    from src.config import METADATA_FILE, MODELS_DIR
+    meta = json.loads((MODELS_DIR / METADATA_FILE).read_text(encoding="utf-8"))
+    at = AppTest.from_file(APP).run(timeout=30)
+    captions = " ".join(c.value for c in at.sidebar.caption)
+    assert f"Version {meta['version']}" in captions
