@@ -1,7 +1,7 @@
-# Image du site Streamlit. Construire depuis la racine du projet (le contexte doit contenir src/) :
-#   docker build -f app/Dockerfile -t tag-prediction-app .
-#   docker run -p 8501:8501 -e API_URL=https://tag-prediction-zhang-jade.onrender.com tag-prediction-app
-# Sans API_URL, l'app charge le modèle ML elle-même.
+# Image du site Streamlit. L'app ne charge aucun modèle : tout vient de l'API (variable API_URL, obligatoire).
+# Construire depuis la racine du projet :
+#   docker build -f app/Dockerfile -t prediction-app .
+#   docker run -p 8501:8501 -e API_URL=http://host.docker.internal:8000 prediction-app
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -12,10 +12,9 @@ WORKDIR /app
 COPY app/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY src/ src/
+# le dossier app/ suffit (client de l'API, formulaire, thème) : ni src/ ni models/
 COPY app/ app/
 COPY .streamlit/ .streamlit/
-COPY models/ZHANG_Jade_ml_model.joblib models/top_tags.json models/test_results.csv models/metadata.json models/
 
 RUN useradd --create-home appuser
 USER appuser

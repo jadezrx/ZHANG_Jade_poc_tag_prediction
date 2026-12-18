@@ -77,6 +77,15 @@ section[data-testid="stSidebar"] { background: rgba(8,12,30,.55); backdrop-filte
            -webkit-background-clip: text; background-clip: text; color: transparent; }
 .hero p { margin: 0; color: var(--muted); font-size: 17px; }
 
+/* ---------------------------------------------------------------- badge d'environnement (dev, preprod, prod) */
+.env { display: inline-block; margin: 0 0 10px; padding: 3px 12px; border-radius: 999px; font-size: 12px;
+       font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--accent);
+       background: rgba(143,184,255,.1); border: 1px solid rgba(143,184,255,.35); }
+.env small { margin-left: 6px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--muted);
+             font-family: ui-monospace, "Cascadia Code", monospace; }
+.env-preprod { color: #FFB86B; background: rgba(255,184,107,.1); border-color: rgba(255,184,107,.4); }
+.env-prod { color: #6CFFB0; background: rgba(108,255,176,.08); border-color: rgba(108,255,176,.4); }
+
 /* ---------------------------------------------------------------- onglets en sélecteur arrondi */
 [data-testid="stTabs"] [role="tablist"] { gap: 4px; width: max-content; margin: 0 auto 1.2rem; padding: 4px;
     border: 1px solid var(--glass-border); border-radius: 999px; background: var(--glass); box-shadow: none; }
@@ -147,10 +156,10 @@ section[data-testid="stSidebar"] { background: rgba(8,12,30,.55); backdrop-filte
 /* ---------------------------------------------------------------- barre latérale */
 .note { margin: 4px 0 8px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.45;
         color: var(--muted); background: rgba(255,255,255,.04); border-left: 2px solid rgba(143,184,255,.5); }
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 4px 0 8px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 8px; margin: 4px 0 8px; }
 .tile { padding: 12px 6px; text-align: center; border-radius: 12px; background: var(--glass); border: 1px solid var(--glass-border); }
 .tile b { display: block; font-size: 20px; font-weight: 650; color: var(--ink); }
-.tile span { font-size: 11px; color: var(--muted); }
+.tile span { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .api { display: block; margin: 4px 0 8px; padding: 10px 14px; border-radius: 12px; font-size: 13px;
        color: var(--accent) !important; text-decoration: none !important; background: rgba(143,184,255,.08);
        border: 1px solid rgba(143,184,255,.25); transition: background .2s; }
@@ -204,9 +213,17 @@ def _night_sky() -> str:
 NIGHT_SKY = _night_sky()
 
 
-def header_html() -> str:
-    return ('<div class="hero"><div class="glyph">✦</div><h1>Prédiction de tag</h1>'
-            "<p>Écris le titre d'une question Stack Overflow, on lit les étoiles pour toi.</p></div>")
+def header_html(title: str, subtitle: str = "") -> str:
+    """L'en-tête de la page : un titre et une phrase dessous (le nom et la description du modèle, venus de l'API)."""
+    sub = f"<p>{escape(subtitle)}</p>" if subtitle else ""
+    return f'<div class="hero"><div class="glyph">✦</div><h1>{escape(title)}</h1>{sub}</div>'
+
+
+def env_badge_html(env: str, commit: str | None = None) -> str:
+    """Le badge de l'environnement de l'API (dev, preprod, prod), avec le commit déployé en court."""
+    short = f"<small>{escape(commit[:7])}</small>" if commit else ""
+    css = "".join(c for c in env if c.isalnum() or c in "-_")
+    return f'<span class="env env-{css}">{escape(env)}{short}</span>'
 
 
 def _shooting_burst() -> str:
@@ -249,33 +266,37 @@ def _card(rank: int, tag: str, proba: float, delay: float) -> str:
             f'<div class="bar"><i style="--w:{proba * 100:.1f}%"></i></div></div>')
 
 
-def cards_html(tags: list[tuple[str, float]], replay: int = 0) -> str:
-    """Les 3 tags : le 1er en grande carte, les suivants côte à côte. Étoile filante à chaque fois,
-    feux d'artifice si le modèle est sûr de lui. replay : numéro du résultat, pour rejouer les animations."""
-    first, *others = tags
+def cards_html(labels: list[tuple[str, float]], replay: int = 0) -> str:
+    """Les classes proposées (label, proba) : la 1re en grande carte, les suivantes côte à côte. Étoile filante à
+    chaque fois, feux d'artifice si le modèle est sûr de lui. replay : numéro du résultat, pour rejouer les animations."""
+    first, *others = labels
     row = "".join(_card(rank, tag, p, 0.15 + 0.13 * (rank - 2)) for rank, (tag, p) in enumerate(others, start=2))
     celebrate = _fireworks() if first[1] >= CONFIDENT else ""
     return (f'<div class="replay-{"ab"[replay % 2]}"><div class="cards">{_card(1, *first, 0)}'
             f'<div class="row">{row}</div></div>{_shooting_burst()}{celebrate}</div>')
 
 
-def table_html(titles: list[str], results: list[list[tuple[str, float]]], replay: int = 0) -> str:
-    """Le tableau du mode « plusieurs titres », tags en badges."""
-    head = "".join(f"<th>tag {i}</th>" for i in range(1, len(results[0]) + 1))
+def table_html(column: str, inputs: list[str], results: list[list[tuple[str, float]]], replay: int = 0) -> str:
+    """Le tableau du mode « plusieurs entrées » : l'entrée (colonne `column`), puis les classes proposées en badges."""
+    head = "".join(f"<th>choix {i}</th>" for i in range(1, len(results[0]) + 1))
     rows = "".join(
-        f"<tr><td>{escape(title)}</td>"
-        + "".join(f'<td><span class="tag">{escape(tag)}</span><small>{p:.0%}</small></td>' for tag, p in tags)
+        f"<tr><td>{escape(text)}</td>"
+        + "".join(f'<td><span class="tag">{escape(label)}</span><small>{p:.0%}</small></td>' for label, p in top)
         + "</tr>"
-        for title, tags in zip(titles, results))
-    return (f'<div class="replay-{"ab"[replay % 2]}"><div class="table-wrap"><table><thead><tr><th>titre</th>{head}'
-            f"</tr></thead><tbody>{rows}</tbody></table></div>{_shooting_burst()}</div>")
+        for text, top in zip(inputs, results))
+    return (f'<div class="replay-{"ab"[replay % 2]}"><div class="table-wrap"><table><thead><tr>'
+            f"<th>{escape(column)}</th>{head}</tr></thead><tbody>{rows}</tbody></table></div>{_shooting_burst()}</div>")
 
 
-def tiles_html(metrics: dict) -> str:
-    tiles = [(f"{metrics['f1_macro']:.3f}", "F1 macro"), (f"{metrics['accuracy']:.0%}", "Accuracy"),
-             (f"{metrics['top3_accuracy']:.0%}", "Top-3")]
-    return '<div class="tiles">' + "".join(f'<div class="tile"><b>{v}</b><span>{k}</span></div>'
-                                           for v, k in tiles) + "</div>"
+def metric_value(value: float) -> str:
+    """Un score entre 0 et 1 en pourcentage, toute autre valeur (latence, nombre...) telle quelle."""
+    return f"{value:.1%}" if 0 <= value <= 1 else f"{value:,.4g}".replace(",", " ")
+
+
+def tiles_html(metrics: dict[str, float]) -> str:
+    """Une tuile par métrique renvoyée par l'API, sous son nom tel quel : aucune métrique n'est attendue en dur."""
+    return '<div class="tiles">' + "".join(f'<div class="tile"><b>{metric_value(v)}</b><span>{escape(k)}</span></div>'
+                                           for k, v in metrics.items()) + "</div>"
 
 
 def note_html(text: str) -> str:

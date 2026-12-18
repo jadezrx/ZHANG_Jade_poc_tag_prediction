@@ -28,8 +28,7 @@ Deux modèles sont livrés :
 │   ├── pipeline.py                    # ingestion, réentraînement, champion contre challenger, promotion
 │   ├── metadata.py                    # format de metadata.json (Pydantic) et validation des entrées
 │   ├── predictors.py                  # BasePredictor et un prédicteur par (task, framework)
-│   ├── registry.py                    # catalogue : un modèle par sous-dossier de models/
-│   └── api_client.py                  # ApiPredictor : même interface, mais la prédiction est faite par l'API
+│   └── registry.py                    # catalogue : un modèle par sous-dossier de models/
 ├── models/
 │   ├── checkpoints/                   # checkpoints de BERT : best.pt, last.pt (ignorés par git)
 │   ├── tags_tfidf/                    # modèle ML en service
@@ -38,7 +37,10 @@ Deux modèles sont livrés :
 │   │   └── history.csv                #   une ligne par exécution du pipeline
 │   └── tags_bert/                     # modèle DL (BERT + tokenizer, poids via Git LFS) et son metadata.json
 ├── app/
-│   ├── streamlit_app.py               # application Streamlit (un titre ou plusieurs)
+│   ├── streamlit_app.py               # application Streamlit générique : tout vient de l'API
+│   ├── form.py                        # formulaire généré depuis input_schema
+│   ├── api_client.py                  # ApiClient : une méthode par route de l'API
+│   ├── theme.py                       # thème « nuit étoilée » (CSS, décor, cartes de résultat)
 │   ├── Dockerfile                     # image Docker du site (Render)
 │   └── requirements.txt               # dépendances légères de l'app
 ├── api/
@@ -46,10 +48,8 @@ Deux modèles sont livrés :
 │   └── requirements.txt               # dépendances légères de l'API, pour l'image Docker
 ├── tests/
 │   ├── conftest.py                    # entrée valide générée depuis input_schema, petit modèle tabulaire
-│   ├── unit/                          # white box : données, metadata.json, prédicteurs, registre
-│   ├── integration/                   # grey box : API (TestClient), pipeline
-│   ├── test_api_client.py             # (réécrit à l'étape 2)
-│   └── test_app.py                    # application Streamlit (réécrite à l'étape 2)
+│   ├── unit/                          # white box : données, metadata.json, prédicteurs, formulaire
+│   └── integration/                   # grey box : API (TestClient), client de l'API, app Streamlit, pipeline
 ├── .github/workflows/                 # CI (tests) et réentraînement automatique
 ├── docs/                              # captures de la démo des checkpoints
 ├── Dockerfile                         # image Docker de l'API
@@ -184,7 +184,7 @@ Le fichier doit avoir les colonnes `post_id`, `tag_name`, `tag_position` et `tit
 
 **Après un passage du robot**, faire `git pull` avant de travailler en local. Le robot a ajouté un commit sur `main`, et sans ce pull, le prochain push serait refusé.
 
-**Streamlit Cloud** ne recharge pas toujours le nouveau modèle après un commit. L'app garde le catalogue et le modèle en cache (`st.cache_resource`) tant que le processus tourne, et peut donc afficher et utiliser l'ancienne version. Pour la mettre à jour : *Reboot app* sur share.streamlit.io. Le site sur Render n'a pas ce problème : chaque déploiement repart d'un serveur neuf.
+**Le Streamlit** ne garde les réponses de l'API que 60 s en cache (`st.cache_data(ttl=60)`) : une nouvelle version du modèle servie par l'API s'y voit en moins d'une minute, ou tout de suite avec le bouton *Rafraîchir*.
 
 **Limites**
 
@@ -192,7 +192,6 @@ Le fichier doit avoir les colonnes `post_id`, `tag_name`, `tag_position` et `tit
 - Chaque promotion ajoute environ 23 Mo de modèle à l'historique git.
 - GitHub suspend les workflows planifiés d'un dépôt sans activité pendant 60 jours.
 - L'entraînement prend environ 6 min en local et 4 min sur GitHub, et ce temps augmente avec les données.
-- L'app sur Streamlit Cloud doit être redémarrée à la main après une nouvelle version (voir plus haut).
 
 ## Installation
 
@@ -333,7 +332,7 @@ Deux services sont déployés sur Render, chacun avec son image Docker :
 | **API** FastAPI | `Dockerfile` | https://tag-prediction-zhang-jade.onrender.com/docs |
 | **Site** Streamlit | `app/Dockerfile` | https://tag-prediction-zhang-jade-app.onrender.com |
 
-Le site ne charge pas le modèle : il envoie les titres à l'API (variable d'environnement `API_URL`, définie dans `render.yaml`). C'est une architecture en micro-services : on peut mettre à jour le modèle (l'API) sans toucher au site, et inversement. Sans `API_URL` (en local, sur Streamlit Cloud, dans les tests), le site charge le modèle lui-même.
+Le site ne charge aucun modèle : il lit tout dans l'API et lui envoie les entrées (variable d'environnement `API_URL`, définie dans `render.yaml`, **obligatoire**). C'est une architecture en micro-services : on peut mettre à jour le modèle (l'API) sans toucher au site, et inversement.
 
 ### API
 
@@ -365,29 +364,29 @@ Sur le plan gratuit, chaque service s'endort après environ 15 min sans requête
 
 ## Application Streamlit
 
-L'application propose les mêmes modèles que l'API, via `src/registry.py`. Elle est déployée sur Streamlit Community Cloud : **https://zhang-jade-tag-prediction.streamlit.app**
+L'application est **générique** : elle ne connaît aucun modèle. Tout ce qu'elle affiche vient de l'API, seule source de vérité :
 
-Pour la lancer en local :
+| Route | Ce que l'app en fait |
+|---|---|
+| `GET /health` | badge de l'environnement (`dev`, `preprod`, `prod`) et commit déployé ; limite d'entrées par requête ; modèles non chargés |
+| `GET /models` | le sélecteur de modèle (le modèle par défaut présélectionné) |
+| `GET /models/{name}` | titre de la page, description, version, données d'entraînement, **toutes** les métriques, classes, et le **formulaire**, généré depuis `input_schema` |
+| `POST /models/{name}/predict` | le résultat : les `top_k` classes les plus probables, en cartes |
+
+Le formulaire (`app/form.py`) traduit chaque champ : `text` → zone de texte (ou champ d'une ligne si `max_length` ≤ 200), `number`/`integer` → champ numérique borné, `category` → liste déroulante, `boolean` → case à cocher, `image` → dépôt de fichier envoyé en base64. Un modèle à **un seul champ texte** a en plus une barre de recherche, ses `examples` en pastilles cliquables et un onglet *Plusieurs entrées* (un texte par ligne, ou un CSV avec une colonne du nom du champ).
+
+**Ajouter un modèle** ne demande aucune modification de l'app : déposer `models/<nom>/` (fichier du modèle + `metadata.json`), puis redéployer l'API ou appeler `POST /reload`. Les réponses de l'API restent 60 s en cache : le modèle apparaît dans l'app en moins d'une minute, ou tout de suite avec le bouton *Rafraîchir*.
+
+Pour la lancer en local, l'API d'abord, puis l'app dans un autre terminal :
 
 ```bash
-streamlit run app/streamlit_app.py
+uvicorn api.main:app --port 8000
+API_URL=http://127.0.0.1:8000 streamlit run app/streamlit_app.py
 ```
 
-L'application s'ouvre sur http://localhost:8501 et propose deux onglets :
+L'application s'ouvre sur http://localhost:8501. Sans `API_URL`, elle affiche une erreur et s'arrête : il n'y a plus de mode local qui chargerait les modèles lui-même. BERT n'est proposé que si l'API qui tourne le sert (en local, avec torch installé).
 
-- **Un titre** : les 3 tags les plus probables, avec leur probabilité ;
-- **Plusieurs titres** : un titre par ligne, ou un CSV avec une colonne `title` (jusqu'à 100 titres). Le résultat s'affiche dans un tableau téléchargeable en CSV.
-
-Le **modèle** se choisit dans la barre latérale, qui affiche sa description et ses scores sur le jeu de test. Ce sont les deux modèles du notebook :
-
-| Modèle | Où |
-|---|---|
-| ML : TF-IDF mots + caractères, régression logistique | partout (par défaut) |
-| BERT : `bert-base-uncased` fine-tuné | en local, si torch et transformers sont installés |
-
-BERT n'est pas en ligne : le plan gratuit de Render n'a que 512 Mo de RAM, moins que torch et bert-base réunis, et `app/requirements.txt` reste léger pour Streamlit Cloud.
-
-**Déploiement sur Streamlit Community Cloud** : *Create app*, choisir le dépôt et la branche `main`, puis indiquer `app/streamlit_app.py` comme fichier principal (*Main file path*). Streamlit Cloud installe `app/requirements.txt`, car ce fichier est à côté de l'app. Ce fichier est léger, sans torch ni transformers.
+**Streamlit Community Cloud** (https://zhang-jade-tag-prediction.streamlit.app) : *Create app*, choisir le dépôt et la branche, `app/streamlit_app.py` comme fichier principal. Streamlit Cloud installe `app/requirements.txt` (streamlit, pandas, requests). Depuis cette version, il faut lui donner l'adresse de l'API dans *Settings → Secrets* : `API_URL = "https://tag-prediction-zhang-jade.onrender.com"` (les secrets de premier niveau sont aussi des variables d'environnement). Sans ce secret, l'app affiche l'erreur « API_URL n'est pas définie ». Le site Streamlit sur Render fait la même chose avec `render.yaml` : c'est lui qui suit les environnements (dev, preprod, prod) ; Streamlit Cloud n'est gardé que comme vitrine.
 
 ## Tests
 
@@ -403,7 +402,9 @@ python -m pytest -v
 | `tests/unit/test_predictors.py` | factory des prédicteurs ; top-k trié ; classes du modèle réordonnées selon `labels` ; un modèle cassé n'empêche pas les autres de se charger |
 | `tests/integration/test_api.py` | toutes les routes avec de vrais modèles ; erreurs 422 (jamais 500) ; `/reload` protégé et qui voit un modèle déposé ; **chaque modèle de `models/` sert une prédiction** (un nouveau modèle est testé sans écrire de test) |
 | `tests/integration/test_pipeline.py` | ingestion des fichiers déposés ; champion contre challenger ; `metadata.json` réécrit et toujours valide |
-| `tests/test_api_client.py`, `tests/test_app.py` | sautés le temps de réécrire le Streamlit (étape 2) |
+| `tests/unit/test_form.py` | chaque type de champ de `input_schema` donne le bon widget (bornes, choix, exemples) ; entrée envoyée à l'API (textes nettoyés, images en base64, champs obligatoires vides signalés) |
+| `tests/integration/test_api_client.py` | le client de l'app contre l'API : réponses, erreur 404, erreurs 422 rendues lisibles |
+| `tests/integration/test_app.py` | l'app (AppTest) branchée sur l'API : badge d'environnement, toutes les métriques, formulaire généré pour un modèle tabulaire, prédictions, exemples, lot ; **rien d'affiché qui ne vienne de l'API** ; un modèle ajouté + `/reload` apparaît ; API absente ou injoignable → message d'erreur |
 
 ## Relancer le POC
 
@@ -425,7 +426,7 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Code sorti du notebook dans le package `src/` (`data`, `train`, `predict`), réutilisé par l'API
 - ✅ Script d'entraînement reproductible : `python -m src.train`
 - ✅ Tests pytest : données, prédiction, API
-- ✅ Application Streamlit (`app/streamlit_app.py`), qui réutilise `src/predict.py`
+- ✅ Application Streamlit (`app/streamlit_app.py`), générique : formulaire et informations lus dans l'API
 - ✅ Déploiement sur Streamlit Community Cloud : https://zhang-jade-tag-prediction.streamlit.app
 - ✅ API déployée sur Render (Docker) : https://tag-prediction-zhang-jade.onrender.com/docs
 - ✅ Choix du modèle dans l'app et l'API (ML partout, BERT en local)

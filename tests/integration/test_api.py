@@ -44,6 +44,7 @@ def test_health(client):
     assert body["default_model"] == TEXT
     assert body["models"] == ["tags_tfidf", "toy_tabular"]
     assert body["errors"] == {}
+    assert body["max_instances"] == MAX_INSTANCES
 
 
 def test_models_default_first(client):

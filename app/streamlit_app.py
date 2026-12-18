@@ -1,13 +1,17 @@
-"""Application Streamlit : prédiction du tag principal d'un post Stack Overflow à partir de son titre.
+"""Application Streamlit générique : une interface pour n'importe quel modèle servi par l'API de prédiction.
 
-Lancer depuis la racine du projet :
-    streamlit run app/streamlit_app.py
+L'app ne connaît aucun modèle. Tout ce qu'elle affiche vient de l'API (seule source de vérité) :
+    GET /health                   environnement (dev, preprod, prod), commit, limite d'entrées par requête
+    GET /models                   la liste des modèles (sélecteur), le modèle par défaut présélectionné
+    GET /models/{name}            nom, description, version, métriques, données d'entraînement, champs d'entrée
+    POST /models/{name}/predict   la prédiction
+Le formulaire est généré depuis `input_schema` (app/form.py). Le thème « nuit étoilée » est dans app/theme.py.
 
-Si la variable d'environnement API_URL est définie (sur Render), l'app appelle l'API de prédiction.
-Sinon, elle charge les modèles elle-même (en local, sur Streamlit Cloud, dans les tests).
-Le thème « nuit étoilée » (CSS, décor, cartes) est dans app/theme.py.
-Le modèle se choisit dans la barre latérale. Le modèle BERT n'apparaît que si torch et transformers
-sont installés, donc en local seulement (pas dans app/requirements.txt ni dans l'API sur Render).
+Lancer depuis la racine du projet, avec l'API démarrée (uvicorn api.main:app) :
+    API_URL=http://127.0.0.1:8000 streamlit run app/streamlit_app.py
+
+Les réponses de l'API sont gardées 60 s en cache (bouton « Rafraîchir » pour les relire tout de suite) :
+un modèle ajouté (POST /reload) ou un redéploiement de l'API se voit donc en moins d'une minute.
 """
 import os
 import sys
@@ -16,91 +20,122 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-# Streamlit n'ajoute que le dossier app/ au chemin d'import : on ajoute la racine pour importer src/
+# Streamlit n'ajoute que le dossier app/ au chemin d'import : on ajoute la racine pour importer le paquet app
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from src.api_client import ApiPredictor  # noqa: E402
-from src.registry import available_models, describe, load_predictor as load_local  # noqa: E402
-from app import theme  # noqa: E402
+from app import form, theme  # noqa: E402
+from app.api_client import ApiClient, ApiError  # noqa: E402
 
-API_URL = os.environ.get("API_URL")
+CACHE_TTL = 60      # secondes
 
-MAX_LEN = 300       # mêmes limites que l'API
-MAX_BATCH = 100
-TOP_N = 3
-EXAMPLES = ["How to parse JSON in Python?", "Android RecyclerView not showing",
-            "SELECT with JOIN in MySQL", "useEffect runs twice in React"]
-
-st.set_page_config(page_title="Stack Overflow tag prediction", page_icon="✨")
+st.set_page_config(page_title="Prédiction", page_icon="✨")
 st.html(theme.CSS)
 with st.container(key="decor"):       # le ciel : fixé derrière la page, hors du flux
     st.markdown(theme.NIGHT_SKY, unsafe_allow_html=True)
 
-
-@st.cache_resource(show_spinner="Liste des modèles (ou réveil de l'API, jusqu'à 1 min)…")
-def load_catalog(api_url: str | None) -> list[dict]:
-    """Les modèles proposés : ceux de l'API, ou ceux trouvés dans models/. Le modèle ML en premier."""
-    if api_url:
-        return ApiPredictor(api_url).models()      # premier appel : réveille l'API si elle dort
-    return [describe(m) for m in available_models()]
+API_URL = (os.environ.get("API_URL") or "").strip()
+if not API_URL:
+    st.error("La variable d'environnement API_URL n'est pas définie : l'app ne sait pas où trouver l'API de "
+             "prédiction. Exemple : API_URL=http://127.0.0.1:8000 streamlit run app/streamlit_app.py")
+    st.stop()
 
 
-@st.cache_resource(show_spinner="Chargement du modèle…")
-def load_predictor(api_url: str | None, key: str):
-    """Créé une seule fois par modèle, puis partagé entre toutes les sessions."""
-    if api_url:
-        return ApiPredictor(api_url, model=key)
-    return load_local(next(m for m in available_models() if m.key == key))
+# ---------------------------------------------------------------- lectures de l'API, en cache CACHE_TTL secondes
+# Une exception n'est pas mise en cache : une API qui se réveille est relue au rerun suivant.
+
+@st.cache_data(ttl=CACHE_TTL, show_spinner="Connexion à l'API (son réveil peut prendre jusqu'à 1 min)…")
+def get_health(api_url: str) -> dict:
+    return ApiClient(api_url).health()
+
+
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def get_models(api_url: str) -> list[dict]:
+    return ApiClient(api_url).models()
+
+
+@st.cache_data(ttl=CACHE_TTL, show_spinner=False)
+def get_model(api_url: str, name: str) -> dict:
+    return ApiClient(api_url).model(name)
+
+
+def predict(name: str, instances: list[dict]) -> list[list[tuple[str, float]]] | None:
+    """Pour chaque entrée, les classes proposées (label, proba). Erreur de l'API : message affiché, None."""
+    try:
+        predictions = ApiClient(API_URL).predict(name, instances)
+    except ApiError as exc:
+        st.error(f"L'API a refusé la requête ({exc.status}) :\n\n{exc}")
+        return None
+    except Exception as exc:     # réseau, délai dépassé
+        st.error(f"L'API ne répond pas ({API_URL}). Réessaie dans une minute.")
+        st.caption(f"Détail : {exc}")
+        return None
+    return [[(t["label"], t["proba"]) for t in p["top"]] for p in predictions]
 
 
 try:
-    catalog = load_catalog(API_URL)
-except Exception as exc:     # API injoignable, en erreur, ou ancienne version sans /models
+    health = get_health(API_URL)
+    catalog = get_models(API_URL)
+except Exception as exc:     # API injoignable, en erreur, ou d'une version sans ces routes
     st.error(f"L'API de prédiction ne répond pas correctement ({API_URL}). Réessaie dans une minute.")
     st.caption(f"Détail : {exc}")
+    st.button("Réessayer", on_click=st.cache_data.clear)
     st.stop()
 
-# ---------------------------------------------------------------- barre latérale
+# ---------------------------------------------------------------- barre latérale : environnement et modèle
 with st.sidebar:
-    st.header("Le modèle")
-    by_key = {m["key"]: m for m in catalog}
-    key = st.selectbox("Modèle utilisé", list(by_key), format_func=lambda k: by_key[k]["name"])
-    info = by_key[key]
-    st.write(info["description"])
-    if info.get("version"):
-        trained = f", entraîné le {info['trained_at'][:10]}" if info.get("trained_at") else ""
-        n_train = f" sur {info['n_train']:,} posts".replace(",", " ") if info.get("n_train") else ""
-        st.caption(f"Version {info['version']}{trained}{n_train}.")
-    if not any(m["family"] == "bert" for m in catalog):
-        st.markdown(theme.note_html("🪐 Le modèle BERT (deep learning) n'est proposé qu'en local : "
-                                    "torch est trop lourd pour les hébergements gratuits."), unsafe_allow_html=True)
-    metrics = info["metrics"]
-    if metrics:
-        st.markdown(theme.tiles_html(metrics), unsafe_allow_html=True)
-        with st.expander("En savoir plus"):
-            n_test = f" ({info['n_test']:,} posts)".replace(",", " ") if info.get("n_test") else ""
-            st.write(f"Mesuré sur le jeu de test{n_test}. Le bon tag est dans les 3 propositions environ "
-                     f"{round(metrics['top3_accuracy'] * 10)} fois sur 10.")
-            if "latence_ms_par_titre" in metrics:
-                st.write(f"Latence : {metrics['latence_ms_par_titre']:.1f} ms par titre en moyenne, "
-                         "mesurée lors de l'évaluation.")
-    if API_URL:
-        st.markdown(theme.api_link_html(API_URL), unsafe_allow_html=True)
+    st.markdown(theme.env_badge_html(health["env"], health.get("commit")), unsafe_allow_html=True)
+    if not catalog:
+        st.button("Rafraîchir", on_click=st.cache_data.clear, icon="🔄", key="refresh")
+if not catalog:
+    st.warning("L'API ne sert aucun modèle pour l'instant.")
+    for name, reason in health.get("errors", {}).items():
+        st.caption(f"{name} : {reason}")
+    st.stop()
+
+by_name = {m["name"]: m for m in catalog}
+default = next((i for i, m in enumerate(catalog) if m.get("is_default")), 0)
+
+with st.sidebar:
+    name = st.selectbox("Modèle", list(by_name), index=default, key="model",
+                        format_func=lambda n: by_name[n].get("display_name") or n)
 
 try:
-    predictor = load_predictor(API_URL, key)
+    meta = get_model(API_URL, name)
 except Exception as exc:
-    st.error(f"Impossible de charger le modèle {info['name']}.")
+    st.error(f"Impossible de lire la description du modèle {name}.")
     st.caption(f"Détail : {exc}")
     st.stop()
 
+title = meta.get("display_name") or meta["name"]
+st.set_page_config(page_title=title)
+
 with st.sidebar:
-    with st.expander(f"Les {len(predictor.tags)} tags reconnus"):
-        st.write(", ".join(f"`{t}`" for t in predictor.tags))
+    trained = meta["trained_on"]
+    facts = [f"Version {meta['version']}", f"données : {trained['dataset']}"]
+    if trained.get("date"):
+        facts.append(f"entraîné le {trained['date'][:10]}")
+    if trained.get("n_train"):
+        facts.append(f"{trained['n_train']:,} exemples d'entraînement".replace(",", " "))
+    st.caption(" · ".join(facts))
+    if meta["metrics"]:
+        st.markdown(theme.tiles_html(meta["metrics"]), unsafe_allow_html=True)
+        if trained.get("n_test"):
+            st.caption(f"Scores mesurés sur le jeu de test ({trained['n_test']:,} exemples).".replace(",", " "))
+    with st.expander(f"Les {len(meta['labels'])} classes"):
+        st.write(", ".join(f"`{label}`" for label in meta["labels"]))
+    if health.get("errors"):
+        with st.expander(f"Modèles non chargés ({len(health['errors'])})"):
+            for bad, reason in health["errors"].items():
+                st.caption(f"{bad} : {reason}")
+    st.markdown(theme.api_link_html(API_URL), unsafe_allow_html=True)
+    st.button("Rafraîchir", on_click=st.cache_data.clear, icon="🔄", key="refresh",
+              help=f"Relire l'API maintenant (sinon toutes les {CACHE_TTL} s)")
 
 # ---------------------------------------------------------------- page principale
-st.markdown(theme.header_html(), unsafe_allow_html=True)
+st.markdown(theme.header_html(title, meta.get("description", "")), unsafe_allow_html=True)
 
-single, batch = st.tabs(["Un titre", "Plusieurs titres"])
+specs = form.widgets_for(meta["input_schema"])
+form_key = f"form_{name}"           # une clé par modèle : changer de modèle ne mélange pas les saisies
+max_instances = health.get("max_instances", 1)
 
 
 def next_replay() -> int:
@@ -109,62 +144,78 @@ def next_replay() -> int:
     return st.session_state.replay
 
 
-def use_example(example: str) -> None:
+def use_example(field: str, example) -> None:
     """Une pastille remplit le champ et lance la prédiction."""
-    st.session_state.title = example
-    st.session_state.run_title = example
+    st.session_state[form.widget_key(form_key, field)] = example
+    st.session_state.pending = {field: example}
 
 
-with single:
-    with st.container(key="search"):
-        with st.form("single", border=False):
-            field, go = st.columns([5, 1], vertical_alignment="center", gap="small")
-            title = field.text_input("Titre de la question", key="title", placeholder=EXAMPLES[0],
-                                     max_chars=MAX_LEN, label_visibility="collapsed")
-            submitted = go.form_submit_button("Prédire", type="primary", width="stretch")
-    with st.container(key="chips", horizontal=True, horizontal_alignment="center"):
-        for i, example in enumerate(EXAMPLES):
-            st.button(example, key=f"example_{i}", on_click=use_example, args=(example,))
+def single_entry() -> None:
+    values = form.render_form(specs, form_key)
+    if form.single_text(specs) and specs[0].examples:
+        field = specs[0].name
+        with st.container(key="chips", horizontal=True, horizontal_alignment="center"):
+            for i, example in enumerate(specs[0].examples):
+                st.button(str(example), key=f"example_{i}", on_click=use_example, args=(field, example))
+    if values is None:
+        values = st.session_state.pop("pending", None)
+    if values is None:
+        return
+    instance, missing = form.to_instance(specs, values)
+    if missing:
+        st.warning("À remplir : " + ", ".join(missing))
+        return
+    results = predict(name, [instance])
+    if results:
+        st.markdown(theme.cards_html(results[0], replay=next_replay()), unsafe_allow_html=True)
 
-    query = title if submitted else st.session_state.pop("run_title", None)
-    if query is not None:
-        if not query.strip():
-            st.warning("Écris un titre.")
-        else:
-            [tags] = predictor.predict([query.strip()], n=TOP_N)
-            st.markdown(theme.cards_html(tags, replay=next_replay()), unsafe_allow_html=True)
 
-with batch:
-    st.markdown(f'<p class="hint">Un titre par ligne, ou un fichier CSV avec une colonne <code>title</code> '
-                f"(jusqu'à {MAX_BATCH} titres).</p>", unsafe_allow_html=True)
-    text = st.text_area("Titres", height=130, label_visibility="collapsed",
-                        placeholder="SELECT with JOIN in MySQL\nAndroid RecyclerView not showing")
+def many_entries() -> None:
+    """Un seul champ texte : un texte par ligne, ou un CSV avec une colonne du nom du champ."""
+    spec = specs[0]
+    st.markdown(f'<p class="hint">Un texte par ligne, ou un fichier CSV avec une colonne <code>{spec.name}</code> '
+                f"(jusqu'à {max_instances} lignes).</p>", unsafe_allow_html=True)
+    text = st.text_area(spec.label, height=130, label_visibility="collapsed",
+                        placeholder="\n".join(str(e) for e in spec.examples[:2]))
     uploaded = st.file_uploader("ou un fichier CSV", type="csv")
-
     with st.container(key="batch_go"):
-        run_batch = st.button("Prédire tout", type="primary", key="predict_all")
-    if run_batch:
-        if uploaded is not None:
-            frame = pd.read_csv(uploaded)
-            if "title" not in frame.columns:
-                st.error("Le CSV doit contenir une colonne `title`.")
-                st.stop()
-            titles = frame["title"].dropna().astype(str).tolist()
-        else:
-            titles = text.splitlines()
-        titles = [t.strip()[:MAX_LEN] for t in titles if t.strip()]
+        run = st.button("Prédire tout", type="primary", key="predict_all")
+    if not run:
+        return
+    if uploaded is not None:
+        frame = pd.read_csv(uploaded)
+        if spec.name not in frame.columns:
+            st.error(f"Le CSV doit contenir une colonne `{spec.name}`.")
+            return
+        lines = frame[spec.name].dropna().astype(str).tolist()
+    else:
+        lines = text.splitlines()
+    max_chars = spec.options.get("max_chars")
+    inputs = [line.strip()[:max_chars] for line in lines if line.strip()]
+    if not inputs:
+        st.warning("Aucun texte à prédire.")
+        return
+    if len(inputs) > max_instances:
+        st.error(f"{len(inputs)} lignes : le maximum est {max_instances}.")
+        return
+    results = predict(name, [{spec.name: t} for t in inputs])
+    if not results:
+        return
+    st.markdown(theme.table_html(spec.name, inputs, results, replay=next_replay()), unsafe_allow_html=True)
+    table = pd.DataFrame([
+        {spec.name: t, **{f"choix {i}": f"{label} ({p:.0%})" for i, (label, p) in enumerate(top, start=1)}}
+        for t, top in zip(inputs, results)
+    ])
+    with st.container(horizontal=True, horizontal_alignment="center"):
+        st.download_button("Télécharger en CSV", table.to_csv(index=False).encode("utf-8"),
+                           file_name="predictions.csv", mime="text/csv")
 
-        if not titles:
-            st.warning("Aucun titre à prédire.")
-        elif len(titles) > MAX_BATCH:
-            st.error(f"{len(titles)} titres : le maximum est {MAX_BATCH}.")
-        else:
-            results = predictor.predict(titles, n=TOP_N)
-            st.markdown(theme.table_html(titles, results, replay=next_replay()), unsafe_allow_html=True)
-            table = pd.DataFrame([
-                {"titre": t, **{f"tag {i}": f"{tag} ({p:.0%})" for i, (tag, p) in enumerate(tags, start=1)}}
-                for t, tags in zip(titles, results)
-            ])
-            with st.container(horizontal=True, horizontal_alignment="center"):
-                st.download_button("Télécharger en CSV", table.to_csv(index=False).encode("utf-8"),
-                                   file_name="predictions.csv", mime="text/csv")
+
+if form.single_text(specs) and max_instances > 1:
+    one, many = st.tabs(["Une entrée", "Plusieurs entrées"])
+    with one:
+        single_entry()
+    with many:
+        many_entries()
+else:
+    single_entry()

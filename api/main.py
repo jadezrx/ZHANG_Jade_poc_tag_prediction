@@ -70,6 +70,7 @@ class Health(BaseModel):
     errors: dict[str, str] = Field(description="modèles trouvés mais pas chargés, avec la raison")
     commit: str | None = Field(description="commit déployé (fourni par Render)")
     memory_mb: float | None = Field(description="mémoire utilisée par l'API (RSS), si mesurable")
+    max_instances: int = Field(description="nombre maximal d'entrées par requête de prédiction")
 
 
 class PredictRequest(BaseModel):
@@ -154,7 +155,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Health(status="ok" if registry.models else "degraded", env=settings.app_env,
                       default_model=default_model(), models=registry.names(), errors=registry.errors,
                       commit=os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_COMMIT"),
-                      memory_mb=memory_mb())
+                      memory_mb=memory_mb(), max_instances=MAX_INSTANCES)
 
     @app.get("/models", response_model=list[ModelSummary])
     def list_models():
