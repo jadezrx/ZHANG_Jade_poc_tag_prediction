@@ -2,7 +2,7 @@
   "name": "churn_example",
   "display_name": "Résiliation client · exemple tabulaire",
   "description": "Exemple de modèle tabulaire (données synthétiques) : prédit si un client résilie son abonnement.",
-  "version": 1,
+  "version": 2,
   "task": "tabular",
   "framework": "sklearn",
   "model_file": "model.joblib",
@@ -93,14 +93,15 @@
   "metrics": {
     "f1_macro": 0.798,
     "accuracy": 0.8,
-    "latency_ms": 10.0866
+    "latency_ms": 3.0423,
+    "latency_p95_ms": 3.4858
   },
   "trained_on": {
     "dataset": "churn_synthetique",
     "files": [
       "churn.csv"
     ],
-    "date": "2026-12-18T16:35:01+00:00",
+    "date": "2026-12-18T23:31:02+00:00",
     "n_train": 360,
     "n_val": 120,
     "n_test": 120
