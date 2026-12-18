@@ -55,7 +55,7 @@ jobs:
     outputs:
       sha: ${{ steps.commit.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: preprod            # les modèles sont toujours commités sur preprod, quel que soit le déclencheur
           fetch-depth: 0          # pour comparer avec le commit d'avant le push
@@ -81,7 +81,7 @@ jobs:
 
       - name: torch (config de type BERT, entraînement sur CPU, long)
         if: steps.plan.outputs.torch == 'true'
-        run: grep -E '^(torch|transformers)==' requirements.txt | xargs pip install --extra-index-url https://download.pytorch.org/whl/cpu
+        run: grep -E '^(torch|transformers)==' requirements.txt | xargs pip install --only-binary :all: --extra-index-url https://download.pytorch.org/whl/cpu
 
       - name: Collecte de nouvelles questions
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.collect != '0' && inputs.config == '')

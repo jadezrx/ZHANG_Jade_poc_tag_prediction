@@ -45,7 +45,7 @@ jobs:
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.ref || github.sha }}
       - name: Commit testé
@@ -83,7 +83,7 @@ jobs:
     env:
       SHA: ${{ needs.docker.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.docker.outputs.sha }}
       - uses: ./.github/actions/setup
@@ -113,8 +113,9 @@ jobs:
       - name: Attente du nouveau commit sur l'API (/health, 15 min au plus)
         run: |
           for i in $(seq 1 60); do
-            commit=$(curl -s --max-time 30 "$API_URL/health" \
-                     | python -c "import json, sys; print(json.load(sys.stdin).get('commit') or '')" 2>/dev/null || true)
+            commit=$(python -c "import json, os, urllib.request
+          with urllib.request.urlopen(os.environ['API_URL'] + '/health', timeout=30) as r:
+              print(json.load(r).get('commit') or '')" 2>/dev/null || true)
             echo "$(date +%T) commit servi : ${commit:-aucun (build ou réveil en cours)}"
             if [ -n "$commit" ] && [[ "$SHA" == "$commit"* ]]; then
               exit 0

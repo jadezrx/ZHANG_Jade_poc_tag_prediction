@@ -1,5 +1,6 @@
 # Dépendances de la CI et du pipeline (GitHub Actions) : tout sauf torch, transformers et jupyter.
 # Sans torch, les tests de BERT sont sautés ; le pipeline ne réentraîne que le modèle ML.
+# La CI installe requirements-ci.lock (généré depuis ce fichier, avec les empreintes : voir son en-tête).
 # onnxruntime + tokenizers servent MiniLM (comme l'API) ; onnx construit un petit modèle dans les tests.
 scikit-learn==1.6.1
 pandas==3.1.1

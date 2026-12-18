@@ -30,19 +30,22 @@ def plan(repo, *changed):
 
 def test_changed_config_is_retrained(repo):
     p = plan(repo, "configs/example_tabular.yaml", "README.md")
-    assert p.configs == ["configs/example_tabular.yaml"] and p.names == ["churn_example"]
-    assert not p.pipeline and not p.torch
+    assert p.configs == ["configs/example_tabular.yaml"]
+    assert p.names == ["churn_example"]
+    assert (p.pipeline, p.torch) == (False, False)
 
 
 def test_changed_dataset_retrains_its_config(repo):
     assert plan(repo, "data/datasets/prof.csv").configs == ["configs/example_tabular.yaml"]
     p = plan(repo, "data/added/a.csv")              # motif data/added/*.csv de la config MiniLM
-    assert p.configs == ["configs/stackoverflow_minilm.yaml"] and p.torch
+    assert p.configs == ["configs/stackoverflow_minilm.yaml"]
+    assert p.torch
 
 
 def test_incoming_csv_runs_the_pipeline_only(repo):
     p = plan(repo, "data/incoming/new_posts.csv", "data/incoming/notes.txt")
-    assert p.configs == [] and p.pipeline
+    assert p.configs == []
+    assert p.pipeline
 
 
 def test_unrelated_push_does_nothing(repo):
@@ -63,7 +66,8 @@ def test_invalid_config_stops_the_plan(repo):
 def test_explicit_plan_skips_the_pipeline(repo):
     p = explicit_plan([repo / "configs" / "stackoverflow_minilm.yaml"])
     assert p.configs == [(repo / "configs" / "stackoverflow_minilm.yaml").as_posix()]
-    assert p.names == ["tags_minilm"] and p.torch and not p.pipeline
+    assert p.names == ["tags_minilm"]
+    assert (p.torch, p.pipeline) == (True, False)
 
 
 def test_main_writes_github_output(repo, tmp_path, monkeypatch, capsys):
