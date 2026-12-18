@@ -107,6 +107,17 @@ def test_missing_column_is_explained(tmp_path, capsys):
     assert code == 2 and "colonnes manquantes ['resilie']" in capsys.readouterr().err
 
 
+def test_dataset_defaults_to_the_config(tmp_path, capsys):
+    """Sans --dataset, train.py prend le champ dataset de la config (ce que fait le workflow Retrain)."""
+    out = tmp_path / "churn_example"            # le dossier porte le nom du modèle
+    assert trainer.main(["--config", str(TABULAR_CONFIG), "--output", str(out), "--models-dir", str(tmp_path)]) == 0
+    assert read_metadata(out).trained_on.files == [CHURN_CSV.name]
+
+    no_dataset = derived_config(tmp_path, TABULAR_CONFIG, dataset=[])
+    assert trainer.main(["--config", str(no_dataset), "--output", str(out)]) == 2
+    assert "aucun CSV" in capsys.readouterr().err
+
+
 # ---------------------------------------------------------------- Stack Overflow (échantillon)
 
 @pytest.fixture(scope="module")

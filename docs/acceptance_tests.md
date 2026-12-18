@@ -17,9 +17,11 @@ en production.
 | preprod | Render (gratuit) | `preprod` | https://tag-prediction-zhang-jade-preprod.onrender.com | https://tag-prediction-zhang-jade-app-preprod.onrender.com |
 | prod | Render (gratuit) | `main` | https://tag-prediction-zhang-jade.onrender.com | https://tag-prediction-zhang-jade-app.onrender.com |
 
-Les quatre services Render sont décrits dans `render.yaml` (Blueprint). Chacun suit sa branche, ne se déploie que
-si les checks GitHub sont verts (`autoDeployTrigger: checksPass`) et ne se reconstruit que si ses fichiers changent
-(`buildFilter`). Les services de prod gardent les noms de la v1, donc les mêmes URLs.
+Les quatre services Render sont décrits dans `render.yaml` (Blueprint). Chacun suit sa branche. Ceux de prod ne se
+déploient que si les checks GitHub sont verts (`autoDeployTrigger: checksPass`) et ne se reconstruisent que si leurs
+fichiers changent (`buildFilter`) ; ils gardent les noms de la v1, donc les mêmes URLs. Ceux de preprod ont
+l'auto-deploy coupé : `.github/workflows/preprod.yml` les déploie par deploy hook après les tests Docker, puis lance
+les OAT (voir `docs/ci_cd.md`).
 
 ## Tableau des tests
 
@@ -152,7 +154,8 @@ tests, doc) ne la reconstruit pas : elle continue de servir le commit de son der
 commit de la branche à la création du service), ce qui est le comportement voulu. `--expected-commit` doit donc
 viser le commit du dernier déploiement de l'API, pas forcément le dernier commit de la branche : à traiter dans le
 workflow CI/CD (ticket 08), par exemple en ne passant `--expected-commit` que si le push touche
-`Dockerfile`, `.dockerignore`, `api/`, `src/` ou `models/`.
+`Dockerfile`, `.dockerignore`, `api/`, `src/` ou `models/`. **Résolu au ticket 08** : la preprod est déployée par deploy hook, qui
+reconstruit toujours ; l'API sert donc toujours le commit testé (`docs/ci_cd.md`).
 
 **Incident Render (18/12/2026, 17:31 UTC).** « Free services not spinning up and delayed deploys for new free
 services » (status.render.com) : pendant plusieurs heures, les 4 services gratuits ont répondu 502

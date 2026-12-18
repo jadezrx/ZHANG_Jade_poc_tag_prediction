@@ -1,5 +1,5 @@
 # Modèle texte en service : tag principal d'une question Stack Overflow à partir de son titre.
-# python train.py --dataset data/stackoverflow_posts.csv --config configs/stackoverflow_tfidf.yaml
+# python train.py --config configs/stackoverflow_tfidf.yaml   (CSV : champ dataset ci-dessous)
 name: tags_tfidf
 display_name: "Tag Stack Overflow · TF-IDF + régression logistique"
 description: >-
@@ -9,6 +9,7 @@ description: >-
 task: text_classification
 framework: sklearn
 dataset_name: stackoverflow_posts
+dataset: [data/stackoverflow_posts.csv, "data/added/*.csv"]   # données d'origine d'abord
 target: primary_tag
 inputs:
   - name: title

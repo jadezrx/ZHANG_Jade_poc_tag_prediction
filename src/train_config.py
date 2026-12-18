@@ -8,6 +8,7 @@ Exemple (texte) :
     task: text_classification           # | tabular
     framework: sklearn
     dataset_name: stackoverflow_posts
+    dataset: [data/stackoverflow_posts.csv, "data/added/*.csv"]   # CSV par défaut de train.py (motifs acceptés)
     target: primary_tag                 # colonne à prédire
     inputs:                             # colonnes d'entrée -> input_schema du metadata.json
       - {name: title, type: text, label: "Titre de la question", max_length: 300}
@@ -24,12 +25,16 @@ est fine-tuné (torch, à l'entraînement seulement), exporté en ONNX et quanti
 
 Les champs d'entrée reprennent le format de `input_schema` (src/metadata.py). Pour un dataset tabulaire, ce qui
 manque est déduit des données à l'entraînement : le type, `minimum` / `maximum`, `choices` et `default`.
+
+`dataset` (facultatif) : les CSV d'entraînement, relatifs à la racine du dépôt, motifs `*` acceptés. train.py
+les prend quand `--dataset` est absent, et le workflow Retrain réentraîne la config quand l'un d'eux change.
 """
+import glob
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from src.metadata import FieldType, InputField, Task
 
@@ -115,6 +120,7 @@ class TrainConfig(_Strict):
     task: Task
     framework: Literal["sklearn", "onnx"] = "sklearn"
     dataset_name: str | None = None             # sinon : nom du premier fichier CSV
+    dataset: list[str] = []                     # CSV par défaut (racine du dépôt, motifs `*`), voir dataset_files
     target: str
     inputs: list[InputConfig] = Field(min_length=1)
     top_k: int = Field(3, ge=1)
@@ -122,6 +128,11 @@ class TrainConfig(_Strict):
     model: ModelConfig
     split: SplitConfig = SplitConfig()
     quality_gate: QualityGate = QualityGate()
+
+    @field_validator("dataset", mode="before")
+    @classmethod
+    def _one_or_more(cls, value):               # `dataset: data/x.csv` vaut `dataset: [data/x.csv]`
+        return [value] if isinstance(value, str) else value
 
     @model_validator(mode="after")
     def _coherent(self):
@@ -169,3 +180,16 @@ def load_config(path: Path) -> TrainConfig:
     except ValidationError as e:
         lines = [f"- {'.'.join(str(p) for p in err['loc']) or '(racine)'} : {err['msg']}" for err in e.errors()]
         raise ConfigError(f"config {path} invalide :\n" + "\n".join(lines)) from None
+
+
+def dataset_files(cfg: TrainConfig, root: Path) -> list[Path]:
+    """Les CSV de `cfg.dataset`, dans l'ordre de la config (le premier = données d'origine), motifs développés.
+
+    Un motif sans correspondance ne donne rien (ex. : data/added/*.csv avant le premier ajout) ; un chemin sans
+    `*` est gardé même s'il n'existe pas, pour que l'entraînement dise quel fichier manque.
+    """
+    files: list[Path] = []
+    for pattern in cfg.dataset:
+        matches = sorted(Path(m) for m in glob.glob(str(root / pattern))) if "*" in pattern else [root / pattern]
+        files += [m for m in matches if m not in files]
+    return files

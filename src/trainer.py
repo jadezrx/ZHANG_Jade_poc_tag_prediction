@@ -4,6 +4,7 @@ Depuis la racine du projet :
     python train.py --dataset data/stackoverflow_posts.csv --config configs/stackoverflow_tfidf.yaml
     python train.py --dataset data/examples/churn.csv --config configs/example_tabular.yaml
     python train.py --dataset data/stackoverflow_posts.csv data/added/*.csv --config configs/stackoverflow_minilm.yaml
+    python train.py --config configs/example_tabular.yaml     # CSV pris dans le champ dataset de la config
 
 Étapes :
 1. lecture du ou des CSV, vérification des colonnes (`target` + `inputs`), lignes incomplètes écartées ;
@@ -50,7 +51,15 @@ from src.evaluation import TARGET_COLUMN, TEST_FILE, classification_metrics, sco
 from src.metadata import InputField, InputSchema, ModelMetadata, TrainedOn, read_metadata, write_metadata
 from src.predictors import create_predictor, softmax
 from src.train import make_ml_pipeline, slim
-from src.train_config import TRANSFORMER_BASES, ConfigError, SplitConfig, TrainConfig, TransformerParams, load_config
+from src.train_config import (
+    TRANSFORMER_BASES,
+    ConfigError,
+    SplitConfig,
+    TrainConfig,
+    TransformerParams,
+    dataset_files,
+    load_config,
+)
 
 DEFAULT_OUTPUT_DIR = config.ROOT / "build" / "candidates"
 CHECKPOINTS_DIR = config.ROOT / "build" / "checkpoints"
@@ -427,7 +436,8 @@ def train(cfg: TrainConfig, paths: list[Path], output: Path | None = None, model
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Entraîne un modèle à partir d'un CSV et d'une config YAML.")
-    parser.add_argument("--dataset", type=Path, nargs="+", required=True, help="un ou plusieurs CSV")
+    parser.add_argument("--dataset", type=Path, nargs="+",
+                        help="un ou plusieurs CSV (défaut : le champ dataset de la config)")
     parser.add_argument("--config", type=Path, required=True, help="config YAML (voir configs/)")
     parser.add_argument("--output", type=Path, help="dossier du modèle (défaut : build/candidates/<name>)")
     parser.add_argument("--models-dir", type=Path, default=config.MODELS_DIR,
@@ -435,7 +445,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         cfg = load_config(args.config)
-        train(cfg, args.dataset, args.output, args.models_dir, args.config)
+        paths = args.dataset or dataset_files(cfg, config.ROOT)
+        if not paths:
+            raise ConfigError(f"aucun CSV : passer --dataset ou renseigner dataset dans {args.config}")
+        train(cfg, paths, args.output, args.models_dir, args.config)
     except (ConfigError, DatasetError) as e:
         print(f"Erreur : {e}", file=sys.stderr)
         return 2

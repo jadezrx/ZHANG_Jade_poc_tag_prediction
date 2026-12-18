@@ -1,5 +1,5 @@
 # Exemple tabulaire : un dataset sans rapport avec Stack Overflow, entraîné et servi sans code spécifique.
-# python train.py --dataset data/examples/churn.csv --config configs/example_tabular.yaml
+# python train.py --config configs/example_tabular.yaml      (CSV : champ dataset ci-dessous)
 #
 # Seuls les noms des colonnes sont obligatoires dans inputs : le type, les bornes, les choix et les valeurs
 # par défaut sont déduits des données (ici, `type` est donné pour forfait et engagement à titre d'exemple).
@@ -10,6 +10,7 @@ description: >-
 task: tabular
 framework: sklearn
 dataset_name: churn_synthetique
+dataset: data/examples/churn.csv
 target: resilie
 inputs:
   - {name: anciennete_mois, label: "Ancienneté (mois)"}

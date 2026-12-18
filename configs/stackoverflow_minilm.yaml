@@ -1,6 +1,6 @@
 # Modèle de type BERT servi sur Render gratuit : MiniLM-L6 fine-tuné, exporté en ONNX et quantifié en int8.
 # Entraînement (torch, CPU, environ 6 min par epoch sur toutes les données) :
-#   python train.py --dataset data/stackoverflow_posts.csv data/added/*.csv --config configs/stackoverflow_minilm.yaml
+#   python train.py --config configs/stackoverflow_minilm.yaml   (CSV : champ dataset ci-dessous)
 #   python evaluate.py --candidate build/candidates/tags_minilm --config configs/stackoverflow_minilm.yaml --promote
 # Le premier fichier est celui des données d'origine : il fixe les 20 tags et la découpe, comme pour tags_tfidf.
 name: tags_minilm
@@ -12,6 +12,7 @@ description: >-
 task: text_classification
 framework: onnx
 dataset_name: stackoverflow_posts
+dataset: [data/stackoverflow_posts.csv, "data/added/*.csv"]   # données d'origine d'abord
 target: primary_tag
 inputs:
   - name: title

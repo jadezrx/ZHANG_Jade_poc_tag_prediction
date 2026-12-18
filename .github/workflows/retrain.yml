@@ -1,28 +1,39 @@
-# Réentraînement automatique du modèle ML.
+# Réentraînement : un nouveau dataset ou une config modifiée donne un modèle servi en preprod, sans autre action.
 #
 # Se déclenche :
-#   - quand un CSV est poussé dans data/incoming/ (par exemple : Add file > Upload files sur GitHub) ;
-#   - chaque lundi à 6 h UTC, après la collecte de nouvelles questions (src/collect.py) ;
-#   - à la main : onglet Actions > Retrain > Run workflow.
+#   - à un push sur preprod qui touche data/ ou configs/ (par exemple : Add file > Upload files sur GitHub,
+#     branche preprod) ; src/retrain_plan.py dit quoi réentraîner :
+#       * une config ajoutée ou modifiée, ou dont un CSV du champ `dataset` a changé -> train.py + evaluate.py ;
+#       * un CSV Stack Overflow déposé dans data/incoming/ -> pipeline (src/pipeline.py, modèle tags_tfidf) ;
+#   - chaque lundi à 6 h UTC : collecte de nouvelles questions (src/collect.py), puis pipeline ;
+#   - à la main : onglet Actions > Retrain > Run workflow (une config, ou rien pour le pipeline seul).
+#   Un push dont le message contient « [skip retrain] » ne réentraîne rien.
 #
-# Le pipeline valide les fichiers, réentraîne et ne garde le nouveau modèle que s'il est meilleur.
-# Les tests passent ensuite sur le résultat ; s'ils réussissent, les changements (data/, models/) sont
-# commités sur main, et Render redéploie l'API et le site (autoDeploy).
+# Un modèle n'est promu (copié dans models/<nom>/) que s'il franchit la porte qualité de sa config (evaluate.py).
+# Les tests passent ensuite sur le résultat ; s'ils réussissent, data/ et models/ sont commités sur preprod, puis
+# preprod.yml est appelé (un push fait avec GITHUB_TOKEN ne déclenche aucun workflow) : tests des images Docker,
+# déploiement Render, OAT. La prod n'est jamais touchée ici (promotion : promote.yml, ticket 09).
 name: Retrain
 
 on:
   push:
-    branches: [main]
-    paths: ["data/incoming/**"]
+    branches: [preprod]
+    paths: ["data/**", "configs/**"]
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
+      config:
+        description: "Config à réentraîner, ex. configs/example_tabular.yaml (vide : pipeline Stack Overflow seul)"
+        default: ""
+      dataset:
+        description: "CSV d'entraînement, séparés par des espaces (vide : le champ dataset de la config)"
+        default: ""
       collect:
-        description: "Nombre de nouvelles questions à collecter avant le pipeline (0 = aucune)"
+        description: "Pipeline : nombre de nouvelles questions à collecter avant (0 = aucune)"
         default: "0"
       force:
-        description: "Promouvoir le challenger même s'il n'est pas meilleur"
+        description: "Pipeline : promouvoir le challenger même s'il n'est pas meilleur"
         type: boolean
         default: false
 
@@ -35,23 +46,51 @@ concurrency:
 
 jobs:
   retrain:
+    name: entraînement, porte qualité et commit sur preprod
+    # « [skip retrain] » dans le message du commit poussé (ou de la fusion) : configs modifiées sans réentraîner,
+    # par exemple un commentaire corrigé. ([skip ci] sauterait aussi preprod.yml.)
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[skip retrain]')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
         with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: requirements-ci.txt
-      - run: pip install -r requirements-ci.txt
+          ref: preprod            # les modèles sont toujours commités sur preprod, quel que soit le déclencheur
+          fetch-depth: 0          # pour comparer avec le commit d'avant le push
+      - uses: ./.github/actions/setup
+
+      - name: Ce qu'il faut réentraîner
+        id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          CONFIG: ${{ inputs.config }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then
+              git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" | python -m src.retrain_plan
+            else
+              git diff --name-only "$BEFORE" "$GITHUB_SHA" | python -m src.retrain_plan
+            fi
+          elif [ -n "$CONFIG" ]; then
+            python -m src.retrain_plan --config $CONFIG
+          else                    # lundi, ou lancement à la main sans config : pipeline Stack Overflow seul
+            printf 'jobs=\npipeline=true\ntorch=false\n' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: torch (config de type BERT, entraînement sur CPU, long)
+        if: steps.plan.outputs.torch == 'true'
+        run: |
+          grep -E '^(torch|transformers)==' requirements.txt | xargs pip install --only-binary :all: --extra-index-url https://download.pytorch.org/whl/cpu
 
       - name: Collecte de nouvelles questions
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.collect != '0')
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.collect != '0' && inputs.config == '')
         run: python -m src.collect --n ${{ github.event_name == 'schedule' && '5000' || inputs.collect }}
 
       - name: Pipeline (ingestion, réentraînement, champion contre challenger)
         id: pipeline
+        if: steps.plan.outputs.pipeline == 'true'
         run: |
           set +e
           python -m src.pipeline ${{ (github.event_name == 'workflow_dispatch' && inputs.force) && '--force' || '' }}
@@ -60,41 +99,94 @@ jobs:
           # 0 : tout va bien ; 2 : un fichier rejeté (le reste a été traité) ; autre : arrêt en cours de route
           [ "$status" = 0 ] || [ "$status" = 2 ]
 
-      - name: Tests sur le résultat
+      - name: Entraînement et porte qualité (train.py, evaluate.py --promote)
+        id: models
+        if: steps.plan.outputs.jobs != ''
+        env:
+          JOBS: ${{ steps.plan.outputs.jobs }}
+          DATASET: ${{ inputs.dataset }}
+        run: |
+          failed=0
+          for job in $JOBS; do                       # <config>=<nom du modèle>
+            config=${job%%=*}; name=${job#*=}
+            echo "::group::$name ($config)"
+            code=0
+            python train.py --config "$config" ${DATASET:+--dataset $DATASET} || code=2
+            if [ "$code" = 0 ]; then
+              python evaluate.py --candidate "build/candidates/$name" --config "$config" --promote || code=$?
+            fi
+            echo "::endgroup::"
+            case $code in
+              0) echo "$name : promu" ;;
+              1) echo "::warning::$name : porte qualité refusée, models/$name reste inchangé"; failed=1 ;;
+              *) echo "::error::$name : entraînement ou évaluation impossible (code $code), voir le journal"; failed=1 ;;
+            esac
+          done
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+
+      - name: Tests sur le résultat (tous les modèles de models/ sont servis par l'API de test)
+        if: steps.plan.outputs.jobs != '' || steps.plan.outputs.pipeline == 'true'
         run: python -m pytest -q
 
-      - name: Commit des données et du modèle
+      - name: Commit des données et des modèles sur preprod
+        id: commit
+        if: steps.plan.outputs.jobs != '' || steps.plan.outputs.pipeline == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A data models
           if git diff --cached --quiet; then
-            echo "Rien à commiter."
+            echo "Rien à commiter : aucun modèle promu, aucune donnée nouvelle."
             exit 0
           fi
-          version=$(python -c "import json; print(json.load(open('models/tags_tfidf/metadata.json'))['version'])")
-          git commit -m "Pipeline (exécution ${{ github.run_number }}) : données mises à jour, modèle ML en service v${version}"
-          git pull --rebase
-          git push
+          versions=""
+          for name in $(git diff --cached --name-only -- models | cut -d/ -f2 | sort -u); do
+            version=$(python -c "import json, sys; print(json.load(open(sys.argv[1]))['version'])" "models/$name/metadata.json")
+            versions="$versions, $name v$version"
+          done
+          if [ -n "$versions" ]; then message="modèles en service ${versions#, }"; else message="données mises à jour"; fi
+          git commit -m "Retrain (exécution $GITHUB_RUN_NUMBER) : $message"
+          git pull --rebase origin preprod
+          git push origin HEAD:preprod
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Résumé
         if: always()
+        env:
+          JOBS: ${{ steps.plan.outputs.jobs }}
+          PIPELINE: ${{ steps.plan.outputs.pipeline }}
+          SHA: ${{ steps.commit.outputs.sha }}
         run: |
           {
-            echo "## Pipeline"
+            echo "## Retrain"
             echo
-            echo '```'
-            tail -n 5 models/tags_tfidf/history.csv 2>/dev/null || echo "pas d'historique"
-            echo '```'
-            for f in data/rejected/*.errors.txt; do
-              if [ -e "$f" ]; then
-                echo "**Rejeté : $(basename "$f" .errors.txt).csv**"; echo; cat "$f"; echo
-              fi
-            done
+            echo "- configs réentraînées : ${JOBS:-aucune}"
+            echo "- pipeline Stack Overflow : ${PIPELINE:-false}"
+            echo "- commit sur preprod : ${SHA:-aucun}"
+            if [ "$PIPELINE" = true ]; then
+              echo; echo "### Pipeline (tags_tfidf)"; echo; echo '```'
+              tail -n 5 models/tags_tfidf/history.csv 2>/dev/null || echo "pas d'historique"
+              echo '```'
+              for f in data/rejected/*.errors.txt; do
+                if [ -e "$f" ]; then
+                  echo "**Rejeté : $(basename "$f" .errors.txt).csv**"; echo; cat "$f"; echo
+                fi
+              done
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Échec si un fichier a été rejeté
-        if: steps.pipeline.outputs.status != '0'
+      - name: Échec si un fichier a été rejeté ou un modèle refusé
+        if: steps.pipeline.outputs.status == '2' || steps.models.outputs.failed == '1'
         run: |
-          echo "::error::Un fichier déposé a été rejeté : voir data/rejected/ et le résumé du job."
+          echo "::error::Un fichier déposé a été rejeté ou un modèle n'a pas été promu : voir le résumé du job."
           exit 1
+
+  # Déploiement de ce qui a été commité, même si un autre modèle du même run a été refusé
+  preprod:
+    name: déploiement en preprod
+    needs: retrain
+    if: always() && needs.retrain.outputs.sha != ''
+    uses: ./.github/workflows/preprod.yml
+    with:
+      ref: ${{ needs.retrain.outputs.sha }}
+    secrets: inherit

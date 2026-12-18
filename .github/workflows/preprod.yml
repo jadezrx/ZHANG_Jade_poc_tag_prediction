@@ -1,0 +1,133 @@
+# Déploiement en preprod : les images Docker sont testées dans le runner (docker compose), puis déployées sur
+# Render, puis testées une fois en ligne (smoke + OAT). Rien n'est déployé si les tests locaux échouent.
+#
+# Se déclenche :
+#   - à chaque push sur preprod (fusion d'une PR dev -> preprod) ;
+#   - à la main : Actions > Preprod > Run workflow (branche preprod) ;
+#   - depuis retrain.yml (workflow_call), après le commit d'un nouveau modèle sur preprod : un push fait avec
+#     GITHUB_TOKEN ne déclenche aucun autre workflow, retrain.yml appelle donc celui-ci explicitement.
+#
+# Render : l'auto-deploy des 2 services preprod est coupé, ce workflow les déploie par leur deploy hook. Avec
+# autoDeployTrigger: checksPass, Render attendrait la fin de ce workflow (un check du commit), qui attend Render :
+# blocage. Le deploy hook reconstruit toujours les 2 services, donc l'API sert exactement le commit testé ici.
+# Secrets et réglages : docs/ci_cd.md.
+name: Preprod
+
+on:
+  push:
+    branches: [preprod]
+    paths-ignore: ["**.md", "docs/**", "tickets/**"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "commit à tester et déployer (défaut : celui qui a déclenché le workflow)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# un seul déploiement de preprod à la fois (push et retrain peuvent arriver ensemble)
+concurrency:
+  group: preprod
+  cancel-in-progress: false
+
+env:
+  API_URL: ${{ vars.PREPROD_API_URL || 'https://tag-prediction-zhang-jade-preprod.onrender.com' }}
+  APP_URL: ${{ vars.PREPROD_APP_URL || 'https://tag-prediction-zhang-jade-app-preprod.onrender.com' }}
+
+jobs:
+  docker:
+    name: images Docker et tests system (runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Commit testé
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup
+
+      - name: Construction des 2 images et démarrage (docker compose)
+        env:
+          GIT_COMMIT: ${{ steps.sha.outputs.sha }}
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Tests system (black box) sur l'API du runner
+        run: >-
+          python -m pytest -m system tests/system -q --base-url http://localhost:8000
+          --expected-env dev --expected-commit ${{ steps.sha.outputs.sha }}
+      - name: OAT sur l'API du runner (limite de 512 Mo comme sur Render)
+        run: python tests/acceptance/oat.py http://localhost:8000 --expected-env dev --expected-commit ${{ steps.sha.outputs.sha }}
+      - name: Le site répond
+        run: curl -fsS --retry 10 --retry-delay 3 --retry-all-errors http://localhost:8501/_stcore/health
+      - name: Journaux des conteneurs
+        if: failure()
+        run: docker compose logs --tail 200
+      - name: Arrêt
+        if: always()
+        run: docker compose down
+
+  deploy:
+    name: déploiement Render et tests sur la preprod
+    needs: docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: preprod
+      url: ${{ vars.PREPROD_APP_URL || 'https://tag-prediction-zhang-jade-app-preprod.onrender.com' }}
+    env:
+      SHA: ${{ needs.docker.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.docker.outputs.sha }}
+      - uses: ./.github/actions/setup
+
+      - name: Le commit testé est le dernier de preprod (celui que Render va déployer)
+        run: |
+          head=$(git ls-remote origin refs/heads/preprod | cut -f1)
+          if [ "$head" != "$SHA" ]; then
+            echo "::error::preprod est en $head, le commit testé est $SHA : lancer le workflow sur la branche preprod"
+            exit 1
+          fi
+
+      - name: Déploiement (deploy hooks Render de l'API et du site)
+        env:
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_PREPROD_API }}
+          HOOK_APP: ${{ secrets.RENDER_DEPLOY_HOOK_PREPROD_APP }}
+        run: |
+          if [ -z "$HOOK_API" ] || [ -z "$HOOK_APP" ]; then
+            echo "::error::secrets RENDER_DEPLOY_HOOK_PREPROD_API et RENDER_DEPLOY_HOOK_PREPROD_APP requis (docs/ci_cd.md)"
+            exit 1
+          fi
+          # le hook déploie le dernier commit de la branche preprod (celui testé ci-dessus)
+          curl -fsS -X POST "$HOOK_API" > /dev/null
+          curl -fsS -X POST "$HOOK_APP" > /dev/null
+          echo "Déploiement demandé pour $SHA"
+
+      - name: Attente du nouveau commit sur l'API (/health, 15 min au plus)
+        run: |
+          for i in $(seq 1 60); do
+            commit=$(python -c "import json, os, urllib.request
+          with urllib.request.urlopen(os.environ['API_URL'] + '/health', timeout=30) as r:
+              print(json.load(r).get('commit') or '')" 2>/dev/null || true)
+            echo "$(date +%T) commit servi : ${commit:-aucun (build ou réveil en cours)}"
+            if [ -n "$commit" ] && [[ "$SHA" == "$commit"* ]]; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::la preprod ne sert pas $SHA après 15 min (voir les Events du service sur Render)"
+          exit 1
+
+      - name: Tests system (black box) sur la preprod
+        run: python -m pytest -m system tests/system -q --base-url "$API_URL" --expected-env preprod --expected-commit "$SHA"
+      - name: OAT sur la preprod
+        run: python tests/acceptance/oat.py "$API_URL" --expected-env preprod --expected-commit "$SHA"
+      - name: Le site de preprod répond
+        run: curl -fsS --retry 20 --retry-delay 15 --retry-all-errors "$APP_URL/_stcore/health"
