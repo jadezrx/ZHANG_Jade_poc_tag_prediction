@@ -136,4 +136,26 @@ avec une connexion ouverte, il ne reste que l'aller-retour réseau (~190 ms, ide
 modèles : le calcul est négligeable). `oat.py` et le client du site (`app/api_client.py`) utilisent donc une
 session `requests` (keep-alive), comme un navigateur.
 
-Cold start (service endormi après ~15 min) : à mesurer au prochain réveil (OAT-1 affiche le temps).
+**Deuxième passage** (18/12/2026, soir, après l'incident Render ci-dessous) : **5/5 PASS**, p50 189 ms, p95 205 ms, 292 Mo.
+
+**Cold start** (services endormis depuis plus de 15 min, premier `GET` mesuré avec `curl`) : API preprod 32 s,
+site preprod 23 s, API et site de prod 22-23 s. Le site affiche « Connexion à l'API (son réveil peut prendre jusqu'à
+1 min) » pendant ce temps.
+
+**Consigne 3 (Render dynamique) : validée.** `DEFAULT_MODEL` passé de `tags_tfidf` à `tags_minilm` dans le
+tableau de bord Render (API preprod, *Save, rebuild and deploy*), sans aucun commit : après le redéploiement,
+`/health` renvoie `default_model: tags_minilm`, `/models` le place en tête (`is_default: true`), et le site preprod
+le présélectionne après « Rafraîchir ». Valeur remise à `tags_tfidf` ensuite (celle de `render.yaml`).
+
+**Commit attendu et `buildFilter`.** Un commit qui ne touche pas les fichiers de l'API (ici `d482a7d` : `app/`,
+tests, doc) ne la reconstruit pas : elle continue de servir le commit de son dernier déploiement (`488b38f`, le
+commit de la branche à la création du service), ce qui est le comportement voulu. `--expected-commit` doit donc
+viser le commit du dernier déploiement de l'API, pas forcément le dernier commit de la branche : à traiter dans le
+workflow CI/CD (ticket 08), par exemple en ne passant `--expected-commit` que si le push touche
+`Dockerfile`, `.dockerignore`, `api/`, `src/` ou `models/`.
+
+**Incident Render (18/12/2026, 17:31 UTC).** « Free services not spinning up and delayed deploys for new free
+services » (status.render.com) : pendant plusieurs heures, les 4 services gratuits ont répondu 502
+(`x-render-routing: no-deploy`) alors que leurs déploiements étaient verts. C'est une limite du plan gratuit (aucun
+engagement de disponibilité), pas un défaut du projet : OAT-1 l'aurait détecté (FAIL après 120 s), et la promotion
+en prod aurait été bloquée.
