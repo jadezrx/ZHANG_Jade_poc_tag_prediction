@@ -13,4 +13,5 @@ runs:
         cache-dependency-path: requirements-ci.lock
     - name: Dépendances (requirements-ci.lock)
       shell: bash
-      run: pip install --require-hashes --only-binary :all: -r requirements-ci.lock
+      run: |
+        pip install --require-hashes --only-binary :all: -r requirements-ci.lock
