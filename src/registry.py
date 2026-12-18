@@ -1,90 +1,51 @@
-"""Catalogue des modèles disponibles : le modèle ML en service et le modèle BERT du notebook.
+"""Catalogue des modèles : chaque sous-dossier de `models/` qui contient un metadata.json.
 
-Le modèle ML est réentraîné par le pipeline (src/pipeline.py) : sa version, sa date, ses données et ses scores
-sont lus dans models/metadata.json. Les scores de BERT viennent de test_results.csv (notebook).
+`ModelRegistry.load()` lit tous les dossiers, valide leur metadata.json et charge leur prédicteur.
+Un modèle qui ne se charge pas (metadata invalide, fichier absent, dépendance manquante comme torch)
+ne bloque pas les autres : il est listé dans `errors`, et l'API le signale dans /health.
 
-Le modèle BERT n'est proposé que si torch et transformers sont installés (en local) :
-ils ne sont ni dans l'image Docker de l'API ni dans app/requirements.txt.
+Ajouter un modèle = déposer son dossier dans models/, puis redéployer ou appeler POST /reload.
 """
-import csv
-import importlib.util
-import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
-from src.config import BERT_MODEL_DIR, MAX_LEN, METADATA_FILE, ML_MODEL_FILE, MODELS_DIR
-
-RESULTS_FILE = "test_results.csv"
-BERT_DETAILS = {"version": 1, "trained_at": None, "n_train": 2289, "n_test": 491}   # notebook, données d'origine
+from src.metadata import METADATA_FILE, ModelMetadata, read_metadata
+from src.predictors import BasePredictor, create_predictor
 
 
 @dataclass(frozen=True)
-class ModelInfo:
-    key: str
-    name: str
-    family: str                 # "ml" ou "bert"
-    path: Path
-    description: str = ""
-    metrics: dict = field(default_factory=dict, compare=False, hash=False)
-    details: dict = field(default_factory=dict, compare=False, hash=False)   # version, trained_at, n_train, n_test
+class LoadedModel:
+    meta: ModelMetadata
+    predictor: BasePredictor
 
 
-def bert_available() -> bool:
-    """BERT a besoin de torch et transformers : absents de l'image Docker et de Streamlit Cloud."""
-    return all(importlib.util.find_spec(m) is not None for m in ("torch", "transformers"))
+class ModelRegistry:
+    def __init__(self, models_dir: Path):
+        self.models_dir = Path(models_dir)
+        self.models: dict[str, LoadedModel] = {}
+        self.errors: dict[str, str] = {}
+
+    def load(self) -> "ModelRegistry":
+        """(Re)charge tout le dossier. Les nouveaux dictionnaires remplacent les anciens d'un coup :
+        une requête en cours pendant un /reload utilise l'ancien catalogue jusqu'au bout."""
+        models, errors = {}, {}
+        for model_dir in model_dirs(self.models_dir):
+            try:
+                meta = read_metadata(model_dir)
+                predictor = create_predictor(model_dir, meta)
+                predictor.load()
+                models[meta.name] = LoadedModel(meta, predictor)
+            except Exception as exc:             # un modèle cassé ne doit pas empêcher l'API de démarrer
+                errors[model_dir.name] = f"{type(exc).__name__}: {exc}"
+        self.models, self.errors = models, errors
+        return self
+
+    def names(self) -> list[str]:
+        return list(self.models)
 
 
-def _delivered_metrics(models_dir: Path) -> dict[str, dict]:
-    """Métriques des deux modèles, lues dans test_results.csv (lignes « ML (...) » et « DL (...) »)."""
-    path = models_dir / RESULTS_FILE
-    if not path.exists():
-        return {}
-    out = {}
-    with path.open(encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            name = row.pop("")
-            out["ml" if name.startswith("ML") else "bert"] = {k: float(v) for k, v in row.items()}
-    return out
-
-
-def ml_metadata(models_dir: Path = MODELS_DIR) -> dict:
-    """Le contenu de models/metadata.json (vide s'il n'existe pas)."""
-    path = models_dir / METADATA_FILE
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def available_models(models_dir: Path = MODELS_DIR, with_bert: bool | None = None) -> list[ModelInfo]:
-    """Les modèles utilisables, le modèle ML en premier. BERT est omis si torch manque ou s'il n'est pas là."""
-    if with_bert is None:
-        with_bert = bert_available()
-    metrics = _delivered_metrics(models_dir)
-    models = []
-    if (models_dir / ML_MODEL_FILE).exists():
-        meta = ml_metadata(models_dir)
-        details = {k: meta.get(k) for k in ("version", "trained_at", "n_train", "n_test")}
-        description = ("Réentraîné par le pipeline à chaque arrivée de données ; C choisi en validation."
-                       if meta else "Modèle ML du notebook (C choisi en validation).")
-        models.append(ModelInfo("ml", "ML · TF-IDF mots + caractères, régression logistique", "ml",
-                                models_dir / ML_MODEL_FILE, description,
-                                meta.get("metrics") or metrics.get("ml", {}), details))
-    if with_bert and (models_dir / BERT_MODEL_DIR / "config.json").exists():
-        models.append(ModelInfo("bert", "BERT · bert-base-uncased", "bert", models_dir / BERT_MODEL_DIR,
-                                f"Modèle deep learning du notebook : fine-tuning complet, {MAX_LEN} tokens.",
-                                metrics.get("bert", {}), dict(BERT_DETAILS)))
-    return models
-
-
-def describe(info: ModelInfo) -> dict:
-    """Ce qu'on montre d'un modèle (route /models de l'API, barre latérale de l'app) : tout sauf son chemin."""
-    details = {k: info.details.get(k) for k in ("version", "trained_at", "n_train", "n_test")}
-    return {"key": info.key, "name": info.name, "family": info.family,
-            "description": info.description, "metrics": info.metrics, **details}
-
-
-def load_predictor(info: ModelInfo, models_dir: Path = MODELS_DIR):
-    """TagPredictor ou BertPredictor selon la famille : les deux ont `tags` et `predict(titles, n)`."""
-    if info.family == "ml":
-        from src.predict import TagPredictor
-        return TagPredictor(models_dir, model_path=info.path)
-    from src.predict import BertPredictor
-    return BertPredictor(info.path, models_dir)
+def model_dirs(models_dir: Path) -> list[Path]:
+    """Les dossiers de modèles, par ordre alphabétique (ceux qui ont un metadata.json)."""
+    if not models_dir.is_dir():
+        return []
+    return sorted(d for d in models_dir.iterdir() if (d / METADATA_FILE).is_file())

@@ -1,6 +1,6 @@
+# Grey box : pipeline complet sur de vrais fichiers (ingestion) et le vrai modèle (champion contre challenger).
 """Pipeline : ingestion des fichiers déposés, puis champion contre challenger."""
 import csv
-import json
 import shutil
 
 import joblib
@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from src import config, pipeline
+from src.metadata import read_metadata
 
 HEADER = "post_id,tag_name,tag_position,title\n"
 
@@ -59,40 +60,40 @@ def test_same_name_does_not_overwrite(dirs):
 # ---------------------------------------------------------------- champion contre challenger
 
 @pytest.fixture
-def models_dir(tmp_path, monkeypatch):
-    """Copie du modèle en service ; une seule valeur de C pour aller vite."""
-    out = tmp_path / "models"
+def model_dir(tmp_path, monkeypatch):
+    """Copie du modèle en service (même nom de dossier) ; une seule valeur de C pour aller vite."""
+    out = tmp_path / config.ML_MODEL_DIR.name
     out.mkdir()
-    for name in (config.ML_MODEL_FILE, config.TOP_TAGS_FILE, config.METADATA_FILE):
-        shutil.copy(config.MODELS_DIR / name, out / name)
+    for name in (config.ML_MODEL_FILE, "metadata.json"):
+        shutil.copy(config.ML_MODEL_DIR / name, out / name)
     monkeypatch.setattr(config, "ML_C_GRID", [1])
     return out
 
 
-def history(models_dir):
-    with (models_dir / config.HISTORY_FILE).open(encoding="utf-8") as f:
+def history(model_dir):
+    with (model_dir / config.HISTORY_FILE).open(encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
-def test_worse_challenger_is_rejected(models_dir):
+def test_worse_challenger_is_rejected(model_dir):
     # challenger entraîné sur les seules données d'origine : moins bon que le modèle en service
-    before = (models_dir / config.ML_MODEL_FILE).read_bytes()
-    version = json.loads((models_dir / config.METADATA_FILE).read_text())["version"]
-    row = pipeline.retrain(models_dir, files=[config.DATA_PATH])
+    before = (model_dir / config.ML_MODEL_FILE).read_bytes()
+    version = read_metadata(model_dir).version
+    row = pipeline.retrain(model_dir, files=[config.DATA_PATH])
     assert row["decision"] == "rejeté"
-    assert (models_dir / config.ML_MODEL_FILE).read_bytes() == before
-    assert json.loads((models_dir / config.METADATA_FILE).read_text())["version"] == version
-    assert history(models_dir)[-1]["decision"] == "rejeté"
+    assert (model_dir / config.ML_MODEL_FILE).read_bytes() == before
+    assert read_metadata(model_dir).version == version
+    assert history(model_dir)[-1]["decision"] == "rejeté"
 
 
-def test_forced_challenger_is_promoted(models_dir):
-    version = json.loads((models_dir / config.METADATA_FILE).read_text())["version"]
-    row = pipeline.retrain(models_dir, files=[config.DATA_PATH], force=True)
-    meta = json.loads((models_dir / config.METADATA_FILE).read_text())
-    assert row["decision"] == "promu (forcé)" and meta["version"] == version + 1
-    assert {"f1_macro", "accuracy", "top3_accuracy"} <= set(meta["metrics"])
-    assert meta["data_files"] == [config.DATA_PATH.name]
-    top_tags = json.loads((models_dir / config.TOP_TAGS_FILE).read_text())
-    [label] = joblib.load(models_dir / config.ML_MODEL_FILE).predict(["How to parse JSON in Python?"])
-    assert top_tags[label] == "python"
-    assert history(models_dir)[-1]["version"] == str(version + 1)
+def test_forced_challenger_is_promoted(model_dir):
+    version = read_metadata(model_dir).version
+    row = pipeline.retrain(model_dir, files=[config.DATA_PATH], force=True)
+    meta = read_metadata(model_dir)          # toujours valide après réécriture par le pipeline
+    assert row["decision"] == "promu (forcé)" and meta.version == version + 1
+    assert {"f1_macro", "accuracy", "top3_accuracy"} <= set(meta.metrics)
+    assert meta.trained_on.files == [config.DATA_PATH.name]
+    assert meta.trained_on.n_train > 0 and meta.trained_on.date
+    [label] = joblib.load(model_dir / config.ML_MODEL_FILE).predict(["How to parse JSON in Python?"])
+    assert meta.labels[label] == "python"
+    assert history(model_dir)[-1]["version"] == str(version + 1)

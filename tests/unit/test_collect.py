@@ -1,3 +1,4 @@
+# White box : conversion du dump Stack Overflow au format du projet.
 """Collecte : lecture du dump parquet (remplacé ici par un fichier local) et mise au format du projet."""
 import pandas as pd
 import pyarrow as pa

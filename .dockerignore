@@ -7,7 +7,9 @@ data/
 notebooks/
 docs/
 tests/
-models/ZHANG_Jade_bert_model/
+# BERT du notebook : 420 Mo et demande torch, absent de l'image (remplacé plus tard par un modèle ONNX léger)
+models/tags_bert/
 models/checkpoints/
+**/history.csv
 *.pdf
 *.md

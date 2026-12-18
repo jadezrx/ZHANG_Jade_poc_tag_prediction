@@ -7,13 +7,12 @@ INCOMING_DIR = ROOT / "data" / "incoming"              # dépôt : les nouveaux 
 ADDED_DIR = ROOT / "data" / "added"                    # CSV validés par le pipeline, utilisés à l'entraînement
 MODELS_DIR = ROOT / "models"
 
-# Noms des fichiers livrés dans models/
-ML_MODEL_FILE = "ZHANG_Jade_ml_model.joblib"
-BERT_MODEL_DIR = "ZHANG_Jade_bert_model"
-TOP_TAGS_FILE = "top_tags.json"
-CHECKPOINTS_DIR = "checkpoints"
-METADATA_FILE = "metadata.json"     # version, date, données et scores du modèle ML en service
-HISTORY_FILE = "history.csv"        # une ligne par exécution du pipeline (champion contre challenger)
+# Un dossier par modèle dans models/ : le fichier du modèle et son metadata.json (voir src/metadata.py)
+ML_MODEL_DIR = MODELS_DIR / "tags_tfidf"      # modèle ML en service, réentraîné par le pipeline
+BERT_MODEL_DIR = MODELS_DIR / "tags_bert"     # BERT du notebook (torch : en local seulement)
+ML_MODEL_FILE = "model.joblib"
+CHECKPOINTS_DIR = MODELS_DIR / "checkpoints"  # checkpoints de BERT (ignorés par git)
+HISTORY_FILE = "history.csv"        # dans le dossier du modèle ML : une ligne par exécution du pipeline
 
 # Données
 TOP_K = 20                    # nombre de tags principaux conservés

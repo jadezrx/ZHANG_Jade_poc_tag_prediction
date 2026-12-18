@@ -1,0 +1,72 @@
+{
+  "name": "tags_bert",
+  "display_name": "Tag Stack Overflow · BERT (bert-base-uncased)",
+  "description": "Prédit le tag principal d'une question Stack Overflow à partir de son titre. BERT fine-tuné dans le notebook du POC (32 tokens). Demande torch : servi en local seulement, il n'est pas dans l'image Docker.",
+  "version": 1,
+  "task": "text_classification",
+  "framework": "transformers",
+  "model_file": "model.safetensors",
+  "input_schema": {
+    "fields": [
+      {
+        "name": "title",
+        "type": "text",
+        "label": "Titre de la question",
+        "description": "Le titre d'une question Stack Overflow, en anglais.",
+        "min_length": 1,
+        "max_length": 300,
+        "examples": [
+          "How to parse JSON in Python?",
+          "Android RecyclerView not showing",
+          "SELECT with JOIN in MySQL",
+          "useEffect runs twice in React"
+        ]
+      }
+    ]
+  },
+  "labels": [
+    "c#",
+    "php",
+    "java",
+    "iphone",
+    "javascript",
+    "python",
+    "c++",
+    "asp.net",
+    "jquery",
+    ".net",
+    "sql",
+    "ruby-on-rails",
+    "html",
+    "c",
+    "android",
+    "sql-server",
+    "wpf",
+    "mysql",
+    "asp.net-mvc",
+    "objective-c"
+  ],
+  "top_k": 3,
+  "preprocessing": {
+    "max_length": 32
+  },
+  "metrics": {
+    "f1_macro": 0.5091,
+    "accuracy": 0.5377,
+    "top3_accuracy": 0.7251,
+    "latency_ms_per_item": 10.6983
+  },
+  "trained_on": {
+    "dataset": "stackoverflow_posts",
+    "files": [
+      "stackoverflow_posts.csv"
+    ],
+    "date": null,
+    "n_train": 2289,
+    "n_val": null,
+    "n_test": 491
+  },
+  "extra": {
+    "base_model": "bert-base-uncased"
+  }
+}

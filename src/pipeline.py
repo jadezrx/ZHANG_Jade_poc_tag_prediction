@@ -5,8 +5,8 @@
    Invalide : il est déplacé dans data/rejected/, avec un fichier .errors.txt qui explique pourquoi.
 2. **Entraînement** du challenger sur toutes les données (origine + ajoutées), avec les 20 tags du modèle en service.
 3. **Comparaison** du champion (modèle en service) et du challenger sur le même jeu de test (F1 macro).
-4. **Promotion** : le challenger remplace le champion seulement s'il est meilleur. models/metadata.json décrit
-   le modèle en service ; models/history.csv garde une ligne par exécution.
+4. **Promotion** : le challenger remplace le champion seulement s'il est meilleur. models/tags_tfidf/metadata.json
+   décrit le modèle en service ; models/tags_tfidf/history.csv garde une ligne par exécution.
 
 Depuis la racine du projet :
     python -m src.pipeline              # traite data/incoming/ ; réentraîne si des données ont été ajoutées
@@ -18,7 +18,6 @@ Toute autre valeur (1 : erreur Python) signifie que le pipeline s'est arrêté e
 """
 import argparse
 import csv
-import json
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -29,6 +28,7 @@ import pandas as pd
 
 from src import config
 from src.data import clean, data_files, load_all, load_full_dataset, load_raw, validate
+from src.metadata import TrainedOn, read_metadata, write_metadata
 from src.train import _round, evaluate, train_ml
 
 REJECTED_DIR = config.ROOT / "data" / "rejected"
@@ -84,24 +84,22 @@ def _free_name(path: Path) -> Path:
 
 # ---------------------------------------------------------------- 2 à 4. réentraînement et promotion
 
-def read_metadata(models_dir: Path = config.MODELS_DIR) -> dict:
-    path = models_dir / config.METADATA_FILE
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-
-
-def retrain(models_dir: Path = config.MODELS_DIR, files: list[Path] | None = None,
+def retrain(model_dir: Path = config.ML_MODEL_DIR, files: list[Path] | None = None,
             new_files: list[str] = (), force: bool = False) -> dict:
-    """Entraîne un challenger, le compare au champion et le promeut s'il est meilleur. Renvoie la ligne d'historique."""
-    top_tags = json.loads((models_dir / config.TOP_TAGS_FILE).read_text())
-    train_df, val_df, test_df = load_full_dataset(top_tags, files)
-    print(f"train {len(train_df)} | val {len(val_df)} | test {len(test_df)} | {len(top_tags)} tags")
+    """Entraîne un challenger, le compare au champion et le promeut s'il est meilleur. Renvoie la ligne d'historique.
+
+    `model_dir` : dossier du modèle en service (model.joblib + metadata.json). Les labels sont ceux de
+    metadata.json : le challenger apprend les mêmes classes que le champion.
+    """
+    meta = read_metadata(model_dir)
+    train_df, val_df, test_df = load_full_dataset(meta.labels, files)
+    print(f"train {len(train_df)} | val {len(val_df)} | test {len(test_df)} | {len(meta.labels)} tags")
 
     print("Challenger")
     challenger = train_ml(train_df, val_df)
     challenger_metrics = evaluate(test_df.label, challenger.predict_proba(test_df.title))
 
-    meta = read_metadata(models_dir)
-    champion_path = models_dir / config.ML_MODEL_FILE
+    champion_path = model_dir / meta.model_file
     champion_f1 = None
     if champion_path.exists():
         champion = joblib.load(champion_path)
@@ -110,21 +108,25 @@ def retrain(models_dir: Path = config.MODELS_DIR, files: list[Path] | None = Non
           f"| challenger {challenger_metrics['f1_macro']:.4f}")
 
     better = champion_f1 is None or challenger_metrics["f1_macro"] > champion_f1
-    version = meta.get("version", 1)
+    champion_version = meta.version
+    version = meta.version
     if better or force:
         version += 1
         joblib.dump(challenger, champion_path)
         base_test = test_df[test_df.source == config.DATA_PATH.name]
-        meta = {
+        meta = meta.model_copy(update={
             "version": version,
-            "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "model": f"logreg_C{challenger.named_steps['clf'].C:g}",
-            "data_files": sorted(train_df.source.unique().tolist()),
-            "n_train": len(train_df), "n_val": len(val_df), "n_test": len(test_df),
             "metrics": _round(challenger_metrics),
-            "metrics_original_test": _round(evaluate(base_test.label, challenger.predict_proba(base_test.title))),
-        }
-        (models_dir / config.METADATA_FILE).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            "trained_on": TrainedOn(
+                dataset=meta.trained_on.dataset,
+                files=sorted(train_df.source.unique().tolist()),
+                date=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                n_train=len(train_df), n_val=len(val_df), n_test=len(test_df)),
+            "extra": {**meta.extra, "model": f"logreg_C{challenger.named_steps['clf'].C:g}",
+                      "metrics_original_test": _round(evaluate(base_test.label,
+                                                               challenger.predict_proba(base_test.title)))},
+        })
+        write_metadata(model_dir, meta)
         decision = "promu (forcé)" if force and not better else "promu"
         print(f"=> challenger promu : version {version}")
     else:
@@ -132,17 +134,17 @@ def retrain(models_dir: Path = config.MODELS_DIR, files: list[Path] | None = Non
         print("=> challenger rejeté : le modèle en service reste en place")
 
     row = {"date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "champion_version": meta.get("version", 1) if decision == "rejeté" else version - 1,
+           "champion_version": champion_version,
            "champion_f1": "" if champion_f1 is None else round(champion_f1, 4),
            "challenger_f1": round(challenger_metrics["f1_macro"], 4),
            "n_train": len(train_df), "n_test": len(test_df),
            "new_files": " ".join(new_files), "decision": decision, "version": version}
-    append_history(row, models_dir)
+    append_history(row, model_dir)
     return row
 
 
-def append_history(row: dict, models_dir: Path = config.MODELS_DIR):
-    path = models_dir / config.HISTORY_FILE
+def append_history(row: dict, model_dir: Path = config.ML_MODEL_DIR):
+    path = model_dir / config.HISTORY_FILE
     new = not path.exists()
     with path.open("a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=HISTORY_COLUMNS, lineterminator="\n")

@@ -26,31 +26,30 @@ Deux modèles sont livrés :
 │   ├── train.py                       # script d'entraînement : python -m src.train ml|bert|all
 │   ├── collect.py                     # collecte de nouvelles questions (dump Stack Overflow) dans data/incoming/
 │   ├── pipeline.py                    # ingestion, réentraînement, champion contre challenger, promotion
-│   ├── predict.py                     # TagPredictor (ML) et BertPredictor (BERT) : prédisent le top 3
-│   ├── registry.py                    # catalogue des modèles disponibles (ML, et BERT si torch est installé)
+│   ├── metadata.py                    # format de metadata.json (Pydantic) et validation des entrées
+│   ├── predictors.py                  # BasePredictor et un prédicteur par (task, framework)
+│   ├── registry.py                    # catalogue : un modèle par sous-dossier de models/
 │   └── api_client.py                  # ApiPredictor : même interface, mais la prédiction est faite par l'API
 ├── models/
 │   ├── checkpoints/                   # checkpoints de BERT : best.pt, last.pt (ignorés par git)
-│   ├── ZHANG_Jade_ml_model.joblib     # modèle ML en service (pipeline scikit-learn)
-│   ├── metadata.json                  # version, date, données et scores du modèle ML en service
-│   ├── history.csv                    # une ligne par exécution du pipeline
-│   ├── ZHANG_Jade_bert_model/         # modèle DL (BERT + tokenizer, poids via Git LFS)
-│   ├── top_tags.json                  # les 20 tags, dans l'ordre des classes
-│   └── test_results.csv               # métriques sur le jeu de test
+│   ├── tags_tfidf/                    # modèle ML en service
+│   │   ├── model.joblib               #   pipeline scikit-learn (TF-IDF + régression logistique)
+│   │   ├── metadata.json              #   nom, version, tâche, champs d'entrée, labels, métriques, données
+│   │   └── history.csv                #   une ligne par exécution du pipeline
+│   └── tags_bert/                     # modèle DL (BERT + tokenizer, poids via Git LFS) et son metadata.json
 ├── app/
 │   ├── streamlit_app.py               # application Streamlit (un titre ou plusieurs)
 │   ├── Dockerfile                     # image Docker du site (Render)
 │   └── requirements.txt               # dépendances légères de l'app
 ├── api/
-│   ├── main.py                        # API FastAPI : /health, /tags, /models, /predict, /predict/batch
+│   ├── main.py                        # API FastAPI générique : /health, /models, /models/{name}/predict, /reload
 │   └── requirements.txt               # dépendances légères de l'API, pour l'image Docker
 ├── tests/
-│   ├── test_data.py                   # tag principal, top 20, découpe stratifiée
-│   ├── test_predict.py                # 3 tags parmi les 20, probabilités triées
-│   ├── test_registry.py               # catalogue des modèles, ML et BERT prédisent
-│   ├── test_api.py                    # routes de l'API
-│   ├── test_api_client.py             # le client de l'API donne les mêmes résultats que le modèle local
-│   └── test_app.py                    # application Streamlit
+│   ├── conftest.py                    # entrée valide générée depuis input_schema, petit modèle tabulaire
+│   ├── unit/                          # white box : données, metadata.json, prédicteurs, registre
+│   ├── integration/                   # grey box : API (TestClient), pipeline
+│   ├── test_api_client.py             # (réécrit à l'étape 2)
+│   └── test_app.py                    # application Streamlit (réécrite à l'étape 2)
 ├── .github/workflows/                 # CI (tests) et réentraînement automatique
 ├── docs/                              # captures de la démo des checkpoints
 ├── Dockerfile                         # image Docker de l'API
@@ -142,9 +141,9 @@ L'API Stack Exchange a été écartée : elle limite les appels par IP (300 par 
 1. **Ingestion** : chaque CSV de `data/incoming/` est vérifié. Il faut les colonnes `post_id`, `tag_name`, `tag_position` et `title`, des entiers positifs, aucun titre ni tag vide, et un seul titre par post.
    - Un fichier **valide** est nettoyé, débarrassé des posts déjà connus, puis déplacé dans `data/added/`.
    - Un fichier **invalide** va dans `data/rejected/` avec un `.errors.txt`. Le pipeline continue, puis se termine avec le code 2.
-2. **Entraînement d'un challenger** sur toutes les données. Les **20 tags sont figés** (`models/top_tags.json`) : c'est le contrat de l'API.
+2. **Entraînement d'un challenger** sur toutes les données. Les **20 tags sont figés** (`labels` de `models/tags_tfidf/metadata.json`) : le challenger apprend les mêmes classes que le champion.
 3. **Comparaison** : champion (modèle en service) contre challenger, en F1 macro sur le **même** jeu de test.
-4. **Promotion** seulement si le challenger est meilleur (`--force` pour passer outre). `models/metadata.json` est réécrit et une ligne est ajoutée à `models/history.csv`.
+4. **Promotion** seulement si le challenger est meilleur (`--force` pour passer outre). `models/tags_tfidf/metadata.json` est réécrit (version, métriques, données) et une ligne est ajoutée à `models/tags_tfidf/history.csv`.
 
 **Découpe stable** : les posts d'origine gardent la découpe du POC, et les posts ajoutés sont répartis selon un hachage de leur `post_id` (70 / 15 / 15). Un post ne change jamais de jeu. Un modèle n'est donc jamais évalué sur des posts qui ont servi à entraîner le précédent.
 
@@ -156,7 +155,7 @@ L'API Stack Exchange a été écartée : elle limite les appels par IP (300 par 
 | v2 | `src.pipeline` en local, +30 000 questions | 16 575 | 0.610 (3 593 posts) | 0.536 | 0.819 |
 | **v3** | **GitHub Actions**, après l'upload d'un CSV de 2 000 questions | 17 509 | **0.614** (3 811 posts) | **0.537** | 0.805 |
 
-Le **test complet** grandit avec les données. Chaque ligne de `models/history.csv` compare donc le champion et le challenger sur le jeu de test du moment, le même pour les deux. Le **test d'origine** (491 posts) ne change jamais : il sert de repère d'une version à l'autre. Depuis la v2, le modèle ML dépasse BERT sur ce test (0.509). BERT n'a été entraîné que sur les données d'origine.
+Le **test complet** grandit avec les données. Chaque ligne de `models/tags_tfidf/history.csv` compare donc le champion et le challenger sur le jeu de test du moment, le même pour les deux. Le **test d'origine** (491 posts) ne change jamais : il sert de repère d'une version à l'autre. Depuis la v2, le modèle ML dépasse BERT sur ce test (0.509). BERT n'a été entraîné que sur les données d'origine.
 
 Seul le F1 macro du test complet décide de la promotion. Les autres scores peuvent baisser légèrement d'une version à l'autre : le top-3 sur le test d'origine est passé de 0.819 à 0.805 en v3.
 
@@ -179,9 +178,9 @@ Le fichier doit avoir les colonnes `post_id`, `tag_name`, `tag_position` et `tit
 2. Le workflow Retrain se lance. Le fichier est accepté et déplacé dans `data/added/`, puis le challenger est entraîné (environ 4 min en tout).
 3. Le challenger obtient 0.6136 de F1 macro, contre 0.6097 pour le champion v2 : il est promu en **v3**.
 4. Les tests passent, puis le robot commite « Pipeline (exécution 2) : données mises à jour, modèle ML en service v3 ».
-5. Render redéploie, et l'API répond `{"status": "ok", "model_version": 3}`.
+5. Render redéploie, et l'API sert la version 3 (`GET /models`).
 
-**Suivre une exécution** : onglet *Actions*, workflow *Retrain*. Le résumé du job montre les dernières lignes de `models/history.csv` et, pour un fichier rejeté, la raison du rejet. Un rejet fait échouer le job : le fichier est déplacé dans `data/rejected/` avec un fichier `.errors.txt`, et les autres fichiers sont quand même traités.
+**Suivre une exécution** : onglet *Actions*, workflow *Retrain*. Le résumé du job montre les dernières lignes de `models/tags_tfidf/history.csv` et, pour un fichier rejeté, la raison du rejet. Un rejet fait échouer le job : le fichier est déplacé dans `data/rejected/` avec un fichier `.errors.txt`, et les autres fichiers sont quand même traités.
 
 **Après un passage du robot**, faire `git pull` avant de travailler en local. Le robot a ajouté un commit sur `main`, et sans ce pull, le prochain push serait refusé.
 
@@ -214,14 +213,14 @@ from transformers import AutoTokenizer, AutoModelForSequenceClassification
 
 titles = ["How to parse JSON in Python?"]
 
-# Modèle ML : le pipeline contient la vectorisation TF-IDF
-ml_model = joblib.load("models/ZHANG_Jade_ml_model.joblib")
-top_tags = json.load(open("models/top_tags.json"))
-print([top_tags[i] for i in ml_model.predict(titles)])
+# Modèle ML : le pipeline contient la vectorisation TF-IDF ; les labels sont dans metadata.json
+ml_model = joblib.load("models/tags_tfidf/model.joblib")
+labels = json.load(open("models/tags_tfidf/metadata.json"))["labels"]
+print([labels[i] for i in ml_model.predict(titles)])
 
 # Modèle DL
-tokenizer = AutoTokenizer.from_pretrained("models/ZHANG_Jade_bert_model")
-bert = AutoModelForSequenceClassification.from_pretrained("models/ZHANG_Jade_bert_model").eval()
+tokenizer = AutoTokenizer.from_pretrained("models/tags_bert")
+bert = AutoModelForSequenceClassification.from_pretrained("models/tags_bert").eval()
 with torch.no_grad():
     logits = bert(**tokenizer(titles, padding=True, truncation=True, max_length=32, return_tensors="pt")).logits
 print([bert.config.id2label[i] for i in logits.argmax(-1).tolist()])
@@ -237,8 +236,7 @@ python -m src.train bert    # BERT, environ 1 h sur CPU, reprend depuis models/c
 python -m src.train all
 ```
 
-- **Sorties** : les modèles sont enregistrés directement sous leur nom final dans `models/` (`ZHANG_Jade_ml_model.joblib`, `ZHANG_Jade_bert_model/`), avec `top_tags.json`. Les métriques sur le test sont affichées à la fin.
-- **Autre dossier** : l'option `--models-dir` envoie les sorties ailleurs, pour ne pas écraser les modèles livrés.
+- **Sorties** : les modèles sont enregistrés dans `models/tags_tfidf/` et `models/tags_bert/`. Leur `metadata.json` est mis à jour (labels, métriques, données). Les métriques sur le test sont aussi affichées à la fin.
 - **Modèle ML** : seule la régression logistique est retenue (`C` ∈ {1, 3, 10, 30}), car l'API a besoin de probabilités. LinearSVC n'en fournit pas, et elle n'avait pas gagné dans le notebook.
 
 ## Checkpoints du modèle deep learning
@@ -251,7 +249,7 @@ Le fine-tuning de BERT est long : environ 6 à 7 min par epoch sur CPU. Pour ne 
 | `best.pt` | quand le F1 macro en validation **s'améliore** | la même chose, pour la meilleure epoch |
 
 - **Reprise** : si `last.pt` existe, la cellule d'entraînement recharge tout et repart à l'epoch suivante. L'optimiseur et le scheduler sont restaurés, donc le taux d'apprentissage reprend exactement là où il s'était arrêté.
-- **Fin de l'entraînement** : le modèle est rechargé depuis `best.pt`, puis sauvegardé au format Hugging Face (`ZHANG_Jade_bert_model/`).
+- **Fin de l'entraînement** : le modèle est rechargé depuis `best.pt`, puis sauvegardé au format Hugging Face (`models/tags_bert/`).
 - **Repartir de zéro** : supprimer `models/checkpoints/`.
 - **Git** : les checkpoints (environ 1,3 Go chacun, à cause de l'état de l'optimiseur) ne sont pas versionnés. Ils figurent dans le `.gitignore`.
 
@@ -269,7 +267,23 @@ Le F1 de l'epoch 1 (0.022) est faible, et c'est normal. On est encore dans le wa
 
 ## API de prédiction (FastAPI)
 
-Par défaut, l'API sert le **modèle ML en service**, celui que le pipeline a promu en dernier. Depuis la v2, il est meilleur que BERT, environ 4 fois plus rapide et beaucoup plus léger. Le modèle BERT se choisit avec le champ `"model": "bert"` (liste dans `GET /models`). Il n'y apparaît que si torch et transformers sont installés : en local, pas dans l'image Docker.
+L'API est **générique** : elle sert tous les modèles trouvés dans `models/`, un par sous-dossier, décrits par leur `metadata.json`. Elle ne connaît aucun modèle en particulier. Les noms, labels, champs d'entrée et métriques viennent tous des `metadata.json`. C'est la seule source de vérité du Streamlit.
+
+```
+models/<nom>/
+  model.(joblib|onnx|...)   # le fichier du modèle (nom donné par model_file)
+  metadata.json             # name, version, task, framework, input_schema, labels, metrics, trained_on
+```
+
+Le prédicteur de chaque modèle est choisi d'après le couple `(task, framework)` de son `metadata.json` (`src/predictors.py`) :
+
+| task | framework | Prédicteur |
+|---|---|---|
+| `text_classification` | `sklearn` | `SklearnPredictor` (liste de textes) |
+| `tabular` | `sklearn` | `SklearnPredictor` (DataFrame des colonnes de `input_schema`) |
+| `text_classification` | `transformers` | `TransformersPredictor` (torch : en local seulement) |
+
+Un modèle qui ne se charge pas (metadata invalide, fichier absent, torch manquant) n'empêche pas l'API de démarrer : il est listé dans `errors` de `/health`.
 
 Lancer depuis la racine du projet :
 
@@ -281,20 +295,34 @@ Puis ouvrir **http://127.0.0.1:8000/docs** pour tester les routes dans le naviga
 
 | Route | Entrée | Sortie |
 |---|---|---|
-| `GET /health` | — | `{"status": "ok", "model_version": 3}` |
-| `GET /tags` | — | la liste des 20 tags reconnus |
-| `GET /models` | — | les modèles disponibles : clé, nom, description, métriques de test, version, date d'entraînement, nombre de posts d'entraînement et de test |
-| `POST /predict` (single) | `{"title": "How to parse JSON in Python?"}`, et en option `"model": "bert"` | le titre et ses 3 tags les plus probables, avec leur probabilité |
-| `POST /predict/batch` | `{"titles": ["…", "…"]}` (1 à 100 titres), et en option `"model"` | `{"results": [...]}`, un résultat par titre, dans le même ordre |
+| `GET /health` | — | `status`, environnement (`env`), modèle par défaut, modèles chargés, modèles en erreur, commit déployé, mémoire utilisée |
+| `GET /models` | — | les modèles chargés, le modèle par défaut en premier : nom, version, tâche, description, métriques, données d'entraînement |
+| `GET /models/{name}` | — | le `metadata.json` complet : `input_schema`, `labels`, `metrics`, `trained_on`... |
+| `POST /models/{name}/predict` | `{"inputs": {"title": "..."}}`, ou `{"instances": [{...}, ...]}` (1 à 100) | une prédiction par entrée : `label`, `proba` et le `top` des classes les plus probables |
+| `POST /reload` | en-tête `Authorization: Bearer <RELOAD_TOKEN>` | relit `models/` sans redémarrer ; renvoie les modèles chargés et en erreur |
 
-Un titre vide ou un batch vide renvoie une erreur `422`, un modèle inconnu une erreur `404`.
+Chaque entrée est validée avec l'`input_schema` du modèle : champ manquant, inconnu, vide, trop long, hors bornes ou hors des choix possibles donne une erreur `422` qui désigne le champ fautif. Un modèle inconnu donne une erreur `404`.
 
-Exemple de réponse de `/predict` :
+```bash
+curl -X POST localhost:8000/models/tags_tfidf/predict -H "Content-Type: application/json" \
+     -d '{"inputs": {"title": "How to parse JSON in Python?"}}'
+```
 
 ```json
-{"title": "How to parse JSON in Python?",
- "tags": [{"tag": "python", "proba": 0.969}, {"tag": "iphone", "proba": 0.004}, {"tag": "javascript", "proba": 0.004}]}
+{"model": "tags_tfidf", "version": 3,
+ "predictions": [{"label": "python", "proba": 0.9942,
+                  "top": [{"label": "python", "proba": 0.9942}, {"label": "javascript", "proba": 0.0021},
+                          {"label": "php", "proba": 0.001}]}]}
 ```
+
+**Variables d'environnement**
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `MODELS_DIR` | dossier des modèles | `models/` |
+| `DEFAULT_MODEL` | modèle par défaut (premier de `/models`) | le premier par ordre alphabétique |
+| `APP_ENV` | `dev`, `preprod` ou `prod`, renvoyé par `/health` | `dev` |
+| `RELOAD_TOKEN` | jeton de `POST /reload` | aucun : `/reload` répond `503` |
 
 ## Docker et déploiement sur Render
 
@@ -311,7 +339,7 @@ Le site ne charge pas le modèle : il envoie les titres à l'API (variable d'env
 
 L'API est déployée sur Render : **https://tag-prediction-zhang-jade.onrender.com/docs**
 
-Elle est empaquetée dans une image Docker. L'image contient seulement `src/`, `api/` et le modèle ML, avec les dépendances de `api/requirements.txt` : pas de torch, pas de BERT, pas de données.
+Elle est empaquetée dans une image Docker. L'image contient `src/`, `api/` et **tout le dossier `models/`**, avec les dépendances de `api/requirements.txt`. Un nouveau dossier de modèle est donc embarqué sans modifier le Dockerfile. `.dockerignore` exclut les données et `models/tags_bert/` (torch n'est pas dans l'image).
 
 ```bash
 docker build -t tag-prediction-api .
@@ -369,12 +397,13 @@ python -m pytest -v
 
 | Fichier | Ce qui est vérifié |
 |---|---|
-| `tests/test_data.py` | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique à celui du modèle livré |
-| `tests/test_predict.py` | 3 tags distincts parmi les 20 ; probabilités entre 0 et 1, triées ; batch identique au single |
-| `tests/test_registry.py` | catalogue des modèles (ML livré en premier, métriques) ; chaque modèle prédit `python` sur un titre évident |
-| `tests/test_api.py` | les routes `/health`, `/tags`, `/models`, `/predict` et `/predict/batch` ; choix du modèle ; erreurs 422 et 404 |
-| `tests/test_api_client.py` | le client de l'API (utilisé par le site sur Render) donne les mêmes tags que le modèle chargé en local |
-| `tests/test_app.py` | l'app démarre ; prédiction d'un titre et de plusieurs titres ; choix du modèle |
+| `tests/unit/test_data.py` | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique aux `labels` du modèle livré |
+| `tests/unit/test_collect.py` | conversion du dump Stack Overflow au format du projet |
+| `tests/unit/test_metadata.py` | chaque `metadata.json` livré est valide ; les erreurs de format sont détectées ; validation des entrées générée depuis `input_schema` |
+| `tests/unit/test_predictors.py` | factory des prédicteurs ; top-k trié ; classes du modèle réordonnées selon `labels` ; un modèle cassé n'empêche pas les autres de se charger |
+| `tests/integration/test_api.py` | toutes les routes avec de vrais modèles ; erreurs 422 (jamais 500) ; `/reload` protégé et qui voit un modèle déposé ; **chaque modèle de `models/` sert une prédiction** (un nouveau modèle est testé sans écrire de test) |
+| `tests/integration/test_pipeline.py` | ingestion des fichiers déposés ; champion contre challenger ; `metadata.json` réécrit et toujours valide |
+| `tests/test_api_client.py`, `tests/test_app.py` | sautés le temps de réécrire le Streamlit (étape 2) |
 
 ## Relancer le POC
 
@@ -385,7 +414,7 @@ Les résultats ci-dessus viennent d'une exécution sur **Google Colab avec un GP
 
 Pour réentraîner les modèles, préférer `python -m src.train` (voir plus haut). Le notebook garde l'ancien départage des égalités de `value_counts()`, donc ses résultats peuvent varier selon la version de pandas.
 
-⚠️ La cellule de sauvegarde (section 8) écrase `top_tags.json` et `test_results.csv`. Ne l'exécuter qu'après un entraînement complet.
+⚠️ Le notebook est le POC d'origine : sa cellule de sauvegarde (section 8) écrit encore l'ancien format (`models/top_tags.json`, `test_results.csv`, `ZHANG_Jade_*`). Pour produire des modèles servis par l'API, utiliser `python -m src.train`.
 
 Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model/`. Les fichiers livrés ont été renommés avec le nom de l'autrice.
 

@@ -1,10 +1,10 @@
-import json
-
+# White box : fonctions de préparation des données (tag principal, top 20, découpe, validation des CSV).
 import pandas as pd
 import pytest
 
-from src.config import MODELS_DIR, TOP_K, TOP_TAGS_FILE
+from src.config import ML_MODEL_DIR, TOP_K
 from src.data import keep_top_tags, load_dataset, primary_tags, split
+from src.metadata import read_metadata
 
 
 def make_raw(rows):
@@ -91,7 +91,7 @@ def test_split_is_reproducible(dataset):
 def test_top_tags_match_delivered_model(dataset):
     # l'ordre des classes doit être celui avec lequel le modèle livré a été entraîné
     *_, top_tags = dataset
-    assert top_tags == json.loads((MODELS_DIR / TOP_TAGS_FILE).read_text())
+    assert top_tags == read_metadata(ML_MODEL_DIR).labels
 
 
 # ---------------------------------------------------------------- fichiers ajoutés

@@ -25,7 +25,7 @@ The classical machine learning model the deep learning model is compared against
 The fine-tuned transformer model (BERT family) that predicts the primary tag from the title.
 
 **Champion**
-The ML model currently in service (`models/ZHANG_Jade_ml_model.joblib`, described by `models/metadata.json`).
+The ML model currently in service (`models/tags_tfidf/model.joblib`, described by `models/tags_tfidf/metadata.json`).
 
 **Challenger**
 A model just trained by the pipeline on all the data. It replaces the champion only if its macro F1 on the same test set is higher (promotion).

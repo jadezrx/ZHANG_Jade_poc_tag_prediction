@@ -1,0 +1,75 @@
+{
+  "name": "tags_tfidf",
+  "display_name": "Tag Stack Overflow · TF-IDF + régression logistique",
+  "description": "Prédit le tag principal d'une question Stack Overflow à partir de son titre. TF-IDF sur les mots et les caractères, puis régression logistique (C choisi en validation). Réentraîné par le pipeline quand de nouvelles données arrivent.",
+  "version": 3,
+  "task": "text_classification",
+  "framework": "sklearn",
+  "model_file": "model.joblib",
+  "input_schema": {
+    "fields": [
+      {
+        "name": "title",
+        "type": "text",
+        "label": "Titre de la question",
+        "description": "Le titre d'une question Stack Overflow, en anglais.",
+        "min_length": 1,
+        "max_length": 300,
+        "examples": [
+          "How to parse JSON in Python?",
+          "Android RecyclerView not showing",
+          "SELECT with JOIN in MySQL",
+          "useEffect runs twice in React"
+        ]
+      }
+    ]
+  },
+  "labels": [
+    "c#",
+    "php",
+    "java",
+    "iphone",
+    "javascript",
+    "python",
+    "c++",
+    "asp.net",
+    "jquery",
+    ".net",
+    "sql",
+    "ruby-on-rails",
+    "html",
+    "c",
+    "android",
+    "sql-server",
+    "wpf",
+    "mysql",
+    "asp.net-mvc",
+    "objective-c"
+  ],
+  "top_k": 3,
+  "metrics": {
+    "f1_macro": 0.6136,
+    "accuracy": 0.6342,
+    "top3_accuracy": 0.8313
+  },
+  "trained_on": {
+    "dataset": "stackoverflow_posts",
+    "files": [
+      "so_2008052_2132248.csv",
+      "so_2132250_2140466.csv",
+      "stackoverflow_posts.csv"
+    ],
+    "date": "2026-12-18T13:24:57+00:00",
+    "n_train": 17509,
+    "n_val": 3766,
+    "n_test": 3811
+  },
+  "extra": {
+    "model": "logreg_C3",
+    "metrics_original_test": {
+      "f1_macro": 0.5374,
+      "accuracy": 0.5825,
+      "top3_accuracy": 0.8045
+    }
+  }
+}

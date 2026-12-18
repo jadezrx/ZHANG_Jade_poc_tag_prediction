@@ -1,0 +1,11 @@
+# Configuration des outils (le projet n'est pas un paquet installable).
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+filterwarnings = [
+    # le TestClient ignore l'argument timeout (utile seulement avec un vrai serveur) et le signale
+    "ignore:You should not use the 'timeout' argument",
+    # scikit-learn 1.6 passe une option `iprint` que les versions récentes de scipy ne connaissent plus : sans effet
+    "ignore:Unknown solver options",
+]

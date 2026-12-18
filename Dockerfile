@@ -1,4 +1,4 @@
-# Image de l'API de prédiction (modèle ML). Construire et lancer depuis la racine du projet :
+# Image de l'API de prédiction générique. Construire et lancer depuis la racine du projet :
 #   docker build -t tag-prediction-api .
 #   docker run -p 8000:8000 tag-prediction-api
 FROM python:3.13-slim
@@ -12,10 +12,11 @@ WORKDIR /app
 COPY api/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Code et modèle ML (BERT, données et notebooks sont exclus par .dockerignore)
+# Code et tous les modèles de models/ : un nouveau dossier de modèle est embarqué sans toucher à ce fichier.
+# (.dockerignore exclut les données, les notebooks et models/tags_bert, qui demande torch.)
 COPY src/ src/
 COPY api/ api/
-COPY models/ZHANG_Jade_ml_model.joblib models/top_tags.json models/test_results.csv models/metadata.json models/
+COPY models/ models/
 
 # L'API ne tourne pas en root
 RUN useradd --create-home appuser

@@ -72,7 +72,7 @@ jobs:
             echo "Rien à commiter."
             exit 0
           fi
-          version=$(python -c "import json; print(json.load(open('models/metadata.json'))['version'])")
+          version=$(python -c "import json; print(json.load(open('models/tags_tfidf/metadata.json'))['version'])")
           git commit -m "Pipeline (exécution ${{ github.run_number }}) : données mises à jour, modèle ML en service v${version}"
           git pull --rebase
           git push
@@ -84,7 +84,7 @@ jobs:
             echo "## Pipeline"
             echo
             echo '```'
-            tail -n 5 models/history.csv 2>/dev/null || echo "pas d'historique"
+            tail -n 5 models/tags_tfidf/history.csv 2>/dev/null || echo "pas d'historique"
             echo '```'
             for f in data/rejected/*.errors.txt; do
               if [ -e "$f" ]; then

@@ -1,6 +1,8 @@
-# Dépendances de l'API seule (image Docker) : pas de torch ni de transformers, en ligne, l'API ne sert que le modèle ML (BERT : en local).
+# Dépendances de l'API seule (image Docker). Pas de torch ni de transformers : les modèles framework
+# « transformers » (BERT du notebook) ne sont servis qu'en local. pandas : entrées des modèles tabulaires.
 fastapi==0.165.2
 uvicorn==0.56.0
 scikit-learn==1.6.1
 numpy==2.5.5
 joblib==1.6.0
+pandas==3.1.1

@@ -5,14 +5,14 @@ Depuis la racine du projet :
     python -m src.train bert     # modèle DL (BERT), environ 1 h sur CPU, reprend depuis les checkpoints
     python -m src.train all
 
-Les modèles sont enregistrés directement sous leur nom final dans models/.
-Pour relancer BERT de zéro : supprimer models/checkpoints/.
+Les modèles sont enregistrés dans models/tags_tfidf/ et models/tags_bert/ (le fichier du modèle, et les
+labels, métriques et données dans leur metadata.json). Pour relancer BERT de zéro : supprimer models/checkpoints/.
 """
 import argparse
-import json
 import random
 import time
 import warnings
+from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
@@ -26,6 +26,7 @@ from sklearn.utils.class_weight import compute_class_weight
 
 from src import config
 from src.data import load_dataset
+from src.metadata import TrainedOn, read_metadata
 
 # scikit-learn 1.6 passe une option `iprint` que les versions récentes de scipy ne connaissent plus : sans effet
 warnings.filterwarnings("ignore", message="Unknown solver options")
@@ -204,34 +205,45 @@ def bert_probas(model, tokenizer, titles: list[str]) -> np.ndarray:
 
 # ---------------------------------------------------------------- point d'entrée
 
+def update_metadata(model_dir: Path, labels: list[str], metrics: dict, train_df, val_df, test_df) -> None:
+    """Met à jour le metadata.json existant du modèle : labels, métriques, données. La version ne change pas."""
+    meta = read_metadata(model_dir)
+    meta = meta.model_copy(update={
+        "labels": labels,
+        "metrics": {**meta.metrics, **_round(metrics)},
+        "trained_on": TrainedOn(dataset=meta.trained_on.dataset, files=[config.DATA_PATH.name],
+                                date=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                n_train=len(train_df), n_val=len(val_df), n_test=len(test_df)),
+    })
+    write_metadata(model_dir, meta)
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Entraîne les modèles de prédiction de tag.")
+    parser = argparse.ArgumentParser(description="Réentraîne les modèles du notebook sur les données d'origine.")
     parser.add_argument("model", choices=["ml", "bert", "all"], help="modèle à entraîner")
-    parser.add_argument("--models-dir", type=Path, default=config.MODELS_DIR,
-                        help="dossier de sortie (par défaut : models/)")
     args = parser.parse_args(argv)
 
     set_seed()
     train_df, val_df, test_df, top_tags = load_dataset()
     print(f"train {len(train_df)} | val {len(val_df)} | test {len(test_df)} | {len(top_tags)} tags")
-    args.models_dir.mkdir(parents=True, exist_ok=True)
-    (args.models_dir / config.TOP_TAGS_FILE).write_text(json.dumps(top_tags, indent=2), newline="\n")
 
     results = {}
     if args.model in ("ml", "all"):
         print("Modèle ML")
         ml_model = train_ml(train_df, val_df)
-        joblib.dump(ml_model, args.models_dir / config.ML_MODEL_FILE)
+        joblib.dump(ml_model, config.ML_MODEL_DIR / config.ML_MODEL_FILE)
         results["ML"] = evaluate(test_df.label, ml_model.predict_proba(test_df.title))
-        print(f"  sauvegardé : {args.models_dir / config.ML_MODEL_FILE}")
+        update_metadata(config.ML_MODEL_DIR, top_tags, results["ML"], train_df, val_df, test_df)
+        print(f"  sauvegardé : {config.ML_MODEL_DIR}")
 
     if args.model in ("bert", "all"):
         print("Modèle BERT")
-        model, tokenizer = train_bert(train_df, val_df, top_tags, args.models_dir / config.CHECKPOINTS_DIR)
-        model.save_pretrained(args.models_dir / config.BERT_MODEL_DIR)
-        tokenizer.save_pretrained(args.models_dir / config.BERT_MODEL_DIR)
+        model, tokenizer = train_bert(train_df, val_df, top_tags, config.CHECKPOINTS_DIR)
+        model.save_pretrained(config.BERT_MODEL_DIR)
+        tokenizer.save_pretrained(config.BERT_MODEL_DIR)
         results["BERT"] = evaluate(test_df.label, bert_probas(model, tokenizer, test_df.title.tolist()))
-        print(f"  sauvegardé : {args.models_dir / config.BERT_MODEL_DIR}")
+        update_metadata(config.BERT_MODEL_DIR, top_tags, results["BERT"], train_df, val_df, test_df)
+        print(f"  sauvegardé : {config.BERT_MODEL_DIR}")
 
     print("\nRésultats sur le jeu de test :")
     print(pd.DataFrame(results).T.round(4))
