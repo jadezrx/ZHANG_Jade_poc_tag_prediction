@@ -1,23 +1,86 @@
-# Blueprint Render : deux services Docker, l'API et le site qui l'appelle
+# Blueprint Render : 4 services Docker gratuits, une API et son site Streamlit par environnement.
+#   preprod : branche `preprod`  -> tag-prediction-zhang-jade-preprod / -app-preprod
+#   prod    : branche `main`     -> tag-prediction-zhang-jade / -app (noms de la v1 : les URLs publiques ne changent pas)
+# Le dev tourne en local (docker-compose.yml). Marche à suivre : docs/acceptance_tests.md, section « Render ».
+#
+# autoDeployTrigger: checksPass -> Render ne déploie un commit que si les checks GitHub (CI) sont verts.
+# buildFilter -> un service ne se reconstruit que si un fichier qu'il embarque change (ex. : le site ne se
+#   reconstruit pas pour un nouveau modèle, l'API pas pour un changement de thème).
+# Les variables propres à un environnement (APP_ENV, DEFAULT_MODEL, API_URL) sont posées service par service :
+# un envVarGroup n'apporterait rien, aucune valeur n'étant partagée par les 4 services.
+# Changer DEFAULT_MODEL dans le tableau de bord Render redéploie l'API ; le site présélectionne alors ce modèle
+# (il le lit dans /models, l'API reste la seule source de vérité).
+
 services:
-  # API FastAPI : /predict, /predict/batch, /tags, /health
+  # ------------------------------------------------------------------ preprod
+  - type: web
+    name: tag-prediction-zhang-jade-preprod
+    runtime: docker
+    plan: free
+    branch: preprod
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths: [Dockerfile, .dockerignore, api/**, src/**, models/**]
+    envVars:
+      - key: APP_ENV
+        value: preprod
+      # sans elle, le modèle par défaut serait le premier par ordre alphabétique (churn_example)
+      - key: DEFAULT_MODEL
+        value: tags_tfidf
+      # jeton de POST /reload, tiré au hasard par Render à la création (lisible dans le tableau de bord)
+      - key: RELOAD_TOKEN
+        generateValue: true
+
+  - type: web
+    name: tag-prediction-zhang-jade-app-preprod
+    runtime: docker
+    plan: free
+    branch: preprod
+    dockerfilePath: ./app/Dockerfile
+    dockerContext: .
+    healthCheckPath: /_stcore/health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths: [app/**, .streamlit/**]
+    envVars:
+      # URL publique de l'API : `fromService` + `property: host` donnerait le nom d'hôte du réseau privé
+      # de Render, que le site gratuit ne peut pas joindre. Si Render ajoute un suffixe au nom (nom déjà pris),
+      # corriger cette valeur avec l'URL affichée par le service.
+      - key: API_URL
+        value: https://tag-prediction-zhang-jade-preprod.onrender.com
+
+  # ------------------------------------------------------------------ prod
   - type: web
     name: tag-prediction-zhang-jade
     runtime: docker
     plan: free
+    branch: main
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
-    autoDeploy: true
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths: [Dockerfile, .dockerignore, api/**, src/**, models/**]
+    envVars:
+      - key: APP_ENV
+        value: prod
+      - key: DEFAULT_MODEL
+        value: tags_tfidf
+      - key: RELOAD_TOKEN
+        generateValue: true
 
-  # Site Streamlit : envoie les titres à l'API ci-dessus
   - type: web
     name: tag-prediction-zhang-jade-app
     runtime: docker
     plan: free
+    branch: main
     dockerfilePath: ./app/Dockerfile
     dockerContext: .
     healthCheckPath: /_stcore/health
-    autoDeploy: true
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths: [app/**, .streamlit/**]
     envVars:
       - key: API_URL
         value: https://tag-prediction-zhang-jade.onrender.com

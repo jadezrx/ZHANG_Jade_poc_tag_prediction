@@ -1,0 +1,114 @@
+# Tests d'acceptation : OAT (exploitation) et UAT (utilisateur)
+
+Les tests d'acceptation se lancent sur un **environnement déployé** (preprod sur Render, ou dev en local avec
+docker compose), après les tests unit / integration / system de la CI. Ils décident si une version peut passer
+en production.
+
+- **OAT** (*Operational Acceptance Tests*) : l'API est-elle exploitable ? (disponible, rapide, sobre en mémoire,
+  robuste, modèles assez bons). Automatiques : `tests/acceptance/oat.py`, sauf le rollback.
+- **UAT** (*User Acceptance Tests*) : la personne qui utilise le site obtient-elle ce qu'elle attend ? Humains,
+  sur le Streamlit de preprod. Leur validation correspond à l'approbation de la promotion en prod (ticket 09).
+
+## Environnements
+
+| Environnement | Où | Branche | API | Site |
+|---|---|---|---|---|
+| dev | local, `docker compose up --build` | `dev` | http://localhost:8000 | http://localhost:8501 |
+| preprod | Render (gratuit) | `preprod` | https://tag-prediction-zhang-jade-preprod.onrender.com | https://tag-prediction-zhang-jade-app-preprod.onrender.com |
+| prod | Render (gratuit) | `main` | https://tag-prediction-zhang-jade.onrender.com | https://tag-prediction-zhang-jade-app.onrender.com |
+
+Les quatre services Render sont décrits dans `render.yaml` (Blueprint). Chacun suit sa branche, ne se déploie que
+si les checks GitHub sont verts (`autoDeployTrigger: checksPass`) et ne se reconstruit que si ses fichiers changent
+(`buildFilter`). Les services de prod gardent les noms de la v1, donc les mêmes URLs.
+
+## Tableau des tests
+
+| ID | Description | Type | Exécution | Commande ou procédure | Critère de succès |
+|---|---|---|---|---|---|
+| OAT-1 | Disponibilité : `/health` répond après le cold start, bon commit et bon environnement | OAT | automatique | `python tests/acceptance/oat.py <URL> --expected-env preprod --expected-commit <SHA>` | 200 en moins de 120 s (900 s si l'on attend un commit, le temps du build) ; `status=ok` ; `commit` = SHA attendu ; `env` attendu |
+| OAT-2 | Latence de prédiction : 50 requêtes sur le modèle par défaut après 5 d'échauffement | OAT | automatique | idem (`--requests`, `--max-p95-ms`) | p95 < 800 ms, aucune réponse autre que 200 |
+| OAT-3 | Mémoire de l'API, mesurée après la charge d'OAT-2 | OAT | automatique | idem (`--max-memory-mb`) | `memory_mb` < 450 Mo (512 Mo sur Render gratuit) |
+| OAT-4 | Robustesse : entrées invalides de chaque modèle (vide, champ inconnu, texte vide ou trop long, mauvais type, hors bornes, choix inconnu, plus de 100 entrées...) et modèle inconnu | OAT | automatique | idem | 422 pour chaque entrée invalide, 404 pour un modèle inconnu, jamais de 500 |
+| OAT-5 | Porte qualité : la métrique de chaque modèle servi | OAT | automatique | idem (`--min-score` pour un modèle sans `quality_gate`) | métrique ≥ `min_value` de la `quality_gate` des métadonnées (sinon `f1_macro` ≥ 0.5) |
+| OAT-6 | Rollback : revenir à la version précédente | OAT | humain | voir « Rollback » ci-dessous | `/health.commit` = commit précédent, OAT-1 à OAT-5 verts |
+| UAT-1 | Le modèle réentraîné sur le **dataset du prof** est visible et prédit dans le Streamlit de preprod | UAT | humain | ouvrir le site preprod, choisir le modèle | le modèle apparaît avec sa version, ses métriques et la date d'entraînement de `trained_on` ; une prédiction s'affiche |
+| UAT-2 | Formulaire compréhensible, labels lisibles | UAT | humain | parcourir chaque modèle du site preprod | libellés et descriptions des champs clairs, classes prédites lisibles, messages d'erreur compréhensibles (ex. titre vide) |
+| UAT-3 | Exemples métier : checklist ci-dessous | UAT | humain | saisir chaque titre dans le site preprod (mode « plusieurs entrées » possible) | au moins 8 titres sur 10 avec le tag attendu dans le top 3 |
+| UAT-4 | Validation avant la prod | UAT | humain | relire les résultats OAT et UAT, approuver le déploiement (GitHub Environment `production`, ticket 09) | approbation donnée ; sinon la version reste en preprod |
+
+`oat.py` n'utilise que `requests` et la bibliothèque standard (black box) : il ne connaît l'API que par HTTP.
+Il affiche un tableau PASS/FAIL, sort avec le code 1 si un test échoue et écrit le même tableau dans
+`$GITHUB_STEP_SUMMARY` s'il tourne dans GitHub Actions.
+
+## UAT-3 : checklist d'exemples métier
+
+Les quatre premiers titres sont les `examples` du champ `title` dans les métadonnées de `tags_tfidf` et de
+`tags_minilm` (proposés aussi par le formulaire). Les suivants couvrent d'autres tags. Le tag attendu est l'un des
+20 labels du modèle (`GET /models/tags_tfidf`).
+
+| ✓ | Titre | Tag attendu (top 3) |
+|---|---|---|
+| ☐ | How to parse JSON in Python? | python |
+| ☐ | Android RecyclerView not showing | android |
+| ☐ | SELECT with JOIN in MySQL | mysql |
+| ☐ | How to center a div with CSS | html |
+| ☐ | NullPointerException when calling a method in Java | java |
+| ☐ | LINQ group by in C# | c# |
+| ☐ | Segmentation fault with pointers in C++ | c++ |
+| ☐ | How to convert a string to a date in PHP | php |
+| ☐ | jQuery click event not firing on dynamic element | jquery |
+| ☐ | Swift optional unwrapping crash in iOS | iphone |
+
+`useEffect runs twice in React` (4e exemple des métadonnées) n'a pas de tag attendu : `react` ne fait pas partie
+des 20 tags du dataset. Le modèle répond `javascript` ou `sql-server` : c'est une limite connue (classes fermées),
+pas un défaut du déploiement.
+
+## Rollback (OAT-6)
+
+Deux méthodes, de la plus rapide à la plus durable :
+
+1. **Render** : tableau de bord → service (API ou site) → *Events* (ou *Deploys*) → sur le déploiement précédent,
+   *Rollback*. Effet immédiat, sans build. Attention : le prochain push sur la branche redéploie la version fautive ;
+   Render propose de couper l'auto-deploy pendant le rollback.
+2. **Git** : `git revert <commit fautif>` sur la branche (`preprod` ou `main`), push → CI → déploiement automatique.
+   L'historique garde la trace de l'annulation.
+
+Vérification : `/health` renvoie `commit` = le commit précédent, puis
+`python tests/acceptance/oat.py <URL> --expected-commit <commit précédent>` est vert.
+
+## Render : créer les services (une seule fois, action humaine)
+
+1. Pousser les branches `dev` et `preprod` sur GitHub (`main` existe déjà).
+2. Render lit `render.yaml` sur la **branche du Blueprint** ; chaque service déploie ensuite la branche de son champ
+   `branch`. Un service ne peut appartenir qu'à un seul Blueprint.
+   - Si les 2 services de la v1 ont été créés par un Blueprint lié à `main` : celui-ci appliquera les 4 services
+     quand `render.yaml` arrivera sur `main` (promotion en prod, ticket 09). Pour avoir la preprod avant, créer les
+     2 services preprod une fois, à la main (*New → Web Service*, Docker, branche `preprod`, mêmes réglages et
+     variables que dans `render.yaml`) ; à la fusion dans `main`, le Blueprint les reprend (mêmes noms).
+   - Sinon (services v1 créés à la main) : **New → Blueprint** → dépôt `jadezrx/ZHANG_Jade_poc_tag_prediction`,
+     branche `preprod` (puis `main` après la fusion). Render liste les 4 services, crée ceux de preprod et met à jour
+     ceux de prod, qui passent en `APP_ENV=prod` et suivent toujours `main`.
+3. Vérifier l'URL attribuée à `tag-prediction-zhang-jade-preprod`. Si Render a ajouté un suffixe (nom déjà pris),
+   corriger `API_URL` du site preprod dans `render.yaml` (ou dans le tableau de bord).
+4. Attendre les déploiements, puis lancer OAT contre la preprod et consigner les résultats ci-dessous.
+5. Consigne 3 (Render dynamique) : changer `DEFAULT_MODEL` en `tags_minilm` sur l'API preprod (*Environment* →
+   *Save, rebuild and deploy*), attendre le redéploiement, cliquer « Rafraîchir » sur le site preprod : `tags_minilm`
+   est présélectionné. Remettre `tags_tfidf` ensuite.
+
+## Résultats
+
+### dev (docker compose, 18/12/2026, commit e3f6238 + modifications non commitées des tickets 03-07)
+
+`python tests/acceptance/oat.py http://localhost:8000 --expected-env dev --expected-commit e3f6238` : **5/5 PASS**.
+
+| Test | Résultat | Mesure |
+|---|---|---|
+| OAT-1 | ✅ | 200 en 27,6 s après `docker compose up` (chargement des 3 modèles ; `tags_bert` en erreur, non bloquant, sans torch) |
+| OAT-2 | ✅ | `tags_tfidf`, 50 requêtes : p50 41 ms, p95 53 ms |
+| OAT-3 | ✅ | 316 Mo (limite du conteneur : 512 Mo) |
+| OAT-4 | ✅ | 30/30 réponses attendues |
+| OAT-5 | ✅ | tags_tfidf 0,6136 ≥ 0,5 ; churn_example 0,7980 ≥ 0,7 ; tags_minilm 0,6236 ≥ 0,5 |
+
+### preprod (Render)
+
+À compléter après la création du Blueprint : cold start mesuré (OAT-1), p50/p95 (OAT-2), RAM (OAT-3).
