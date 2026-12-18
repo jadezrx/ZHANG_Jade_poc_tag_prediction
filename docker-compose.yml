@@ -1,0 +1,44 @@
+# Environnement dev : l'API et le site Streamlit en local, avec les mêmes images que sur Render.
+#   docker compose up --build      puis http://localhost:8501 (site) et http://localhost:8000/docs (API)
+# Les variables viennent de .env s'il existe (modèle : .env.example), sinon des valeurs par défaut ci-dessous.
+# Preprod et prod tournent sur Render (render.yaml) : en local, un seul environnement suffit.
+
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: dev
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-tags_tfidf}
+      RELOAD_TOKEN: ${RELOAD_TOKEN:-dev-token}
+      # commit affiché par /health et le badge du site (facultatif) : GIT_COMMIT=$(git rev-parse --short HEAD)
+      GIT_COMMIT: ${GIT_COMMIT:-}
+    # models/ de l'hôte, en lecture seule, remplace celui de l'image : un modèle déposé en local
+    # est servi après POST /reload, sans reconstruire l'image.
+    # models/tags_bert/ est donc visible aussi : sans torch dans l'image, l'API le range dans « errors »
+    # de /health et sert les autres modèles (isolation des erreurs).
+    volumes:
+      - ./models:/app/models:ro
+    # Render gratuit : 512 Mo de RAM. Si l'API dépasse, le conteneur est tué (OOM), comme là-bas.
+    mem_limit: 512m
+    # curl n'est pas dans l'image slim : on interroge /health avec Python
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    ports:
+      - "8501:8501"
+    environment:
+      # nom du service api sur le réseau de compose (pas localhost, qui serait le conteneur du site)
+      API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy

@@ -5,13 +5,15 @@
    Invalide : il est déplacé dans data/rejected/, avec un fichier .errors.txt qui explique pourquoi.
 2. **Entraînement** du challenger sur toutes les données (origine + ajoutées), avec les 20 tags du modèle en service.
 3. **Comparaison** du champion (modèle en service) et du challenger sur le même jeu de test (F1 macro).
-4. **Promotion** : le challenger remplace le champion seulement s'il est meilleur. models/tags_tfidf/metadata.json
-   décrit le modèle en service ; models/tags_tfidf/history.csv garde une ligne par exécution.
+4. **Promotion** : le challenger remplace le champion s'il franchit la porte qualité de
+   configs/stackoverflow_tfidf.yaml (seuil absolu, perte tolérée face au champion), avec la même règle que
+   `python evaluate.py` (`src.evaluation.check_gate`). models/tags_tfidf/metadata.json décrit le modèle en service ;
+   models/tags_tfidf/history.csv garde une ligne par exécution.
 
 Depuis la racine du projet :
     python -m src.pipeline              # traite data/incoming/ ; réentraîne si des données ont été ajoutées
     python -m src.pipeline --retrain    # réentraîne même sans nouveau fichier
-    python -m src.pipeline --force      # promeut le challenger même s'il n'est pas meilleur
+    python -m src.pipeline --force      # promeut le challenger même s'il ne franchit pas la porte qualité
 
 Code de sortie : 0 si tout va bien, 2 si un fichier a été rejeté (le reste est quand même traité).
 Toute autre valeur (1 : erreur Python) signifie que le pipeline s'est arrêté en cours de route.
@@ -20,16 +22,17 @@ import argparse
 import csv
 import shutil
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import joblib
-import pandas as pd
 
 from src import config
 from src.data import clean, data_files, load_all, load_full_dataset, load_raw, validate
+from src.evaluation import check_gate
 from src.metadata import TrainedOn, read_metadata, write_metadata
 from src.train import _round, evaluate, train_ml
+from src.train_config import QualityGate, load_config
 
 REJECTED_DIR = config.ROOT / "data" / "rejected"
 REJECTED_EXIT_CODE = 2
@@ -85,12 +88,15 @@ def _free_name(path: Path) -> Path:
 # ---------------------------------------------------------------- 2 à 4. réentraînement et promotion
 
 def retrain(model_dir: Path = config.ML_MODEL_DIR, files: list[Path] | None = None,
-            new_files: list[str] = (), force: bool = False) -> dict:
-    """Entraîne un challenger, le compare au champion et le promeut s'il est meilleur. Renvoie la ligne d'historique.
+            new_files: list[str] = (), force: bool = False, gate: QualityGate | None = None) -> dict:
+    """Entraîne un challenger, le compare au champion et le promeut s'il franchit la porte qualité.
+    Renvoie la ligne d'historique.
 
     `model_dir` : dossier du modèle en service (model.joblib + metadata.json). Les labels sont ceux de
     metadata.json : le challenger apprend les mêmes classes que le champion.
+    `gate` : porte qualité (défaut : celle de configs/stackoverflow_tfidf.yaml).
     """
+    gate = gate or load_config(config.ML_CONFIG).quality_gate
     meta = read_metadata(model_dir)
     train_df, val_df, test_df = load_full_dataset(meta.labels, files)
     print(f"train {len(train_df)} | val {len(val_df)} | test {len(test_df)} | {len(meta.labels)} tags")
@@ -99,18 +105,23 @@ def retrain(model_dir: Path = config.ML_MODEL_DIR, files: list[Path] | None = No
     challenger = train_ml(train_df, val_df)
     challenger_metrics = evaluate(test_df.label, challenger.predict_proba(test_df.title))
 
+    # Le champion a les mêmes labels : il est évalué sur le même jeu de test, il est donc toujours comparable
     champion_path = model_dir / meta.model_file
-    champion_f1 = None
+    champion_metrics = None
     if champion_path.exists():
         champion = joblib.load(champion_path)
-        champion_f1 = evaluate(test_df.label, champion.predict_proba(test_df.title))["f1_macro"]
+        champion_metrics = evaluate(test_df.label, champion.predict_proba(test_df.title))
+    champion_f1 = champion_metrics["f1_macro"] if champion_metrics else None
     print(f"F1 macro sur le test : champion {champion_f1 if champion_f1 is None else round(champion_f1, 4)} "
           f"| challenger {challenger_metrics['f1_macro']:.4f}")
 
-    better = champion_f1 is None or challenger_metrics["f1_macro"] > champion_f1
+    result = check_gate(gate, challenger_metrics[gate.metric],
+                        champion_metrics[gate.metric] if champion_metrics else None)
+    for reason in result.reasons:
+        print(f"  porte qualité : {reason}")
     champion_version = meta.version
     version = meta.version
-    if better or force:
+    if result.passed or force:
         version += 1
         joblib.dump(challenger, champion_path)
         base_test = test_df[test_df.source == config.DATA_PATH.name]
@@ -120,20 +131,20 @@ def retrain(model_dir: Path = config.ML_MODEL_DIR, files: list[Path] | None = No
             "trained_on": TrainedOn(
                 dataset=meta.trained_on.dataset,
                 files=sorted(train_df.source.unique().tolist()),
-                date=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                date=datetime.now(UTC).isoformat(timespec="seconds"),
                 n_train=len(train_df), n_val=len(val_df), n_test=len(test_df)),
             "extra": {**meta.extra, "model": f"logreg_C{challenger.named_steps['clf'].C:g}",
                       "metrics_original_test": _round(evaluate(base_test.label,
                                                                challenger.predict_proba(base_test.title)))},
         })
         write_metadata(model_dir, meta)
-        decision = "promu (forcé)" if force and not better else "promu"
+        decision = "promu (forcé)" if force and not result.passed else "promu"
         print(f"=> challenger promu : version {version}")
     else:
         decision = "rejeté"
         print("=> challenger rejeté : le modèle en service reste en place")
 
-    row = {"date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    row = {"date": datetime.now(UTC).isoformat(timespec="seconds"),
            "champion_version": champion_version,
            "champion_f1": "" if champion_f1 is None else round(champion_f1, 4),
            "challenger_f1": round(challenger_metrics["f1_macro"], 4),
@@ -154,9 +165,11 @@ def append_history(row: dict, model_dir: Path = config.ML_MODEL_DIR):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Ingestion des nouveaux CSV, réentraînement et promotion du modèle ML.")
+    parser = argparse.ArgumentParser(
+        description="Ingestion des nouveaux CSV, réentraînement et promotion du modèle ML.")
     parser.add_argument("--retrain", action="store_true", help="réentraîner même sans nouveau fichier")
-    parser.add_argument("--force", action="store_true", help="promouvoir le challenger même s'il n'est pas meilleur")
+    parser.add_argument("--force", action="store_true",
+                        help="promouvoir le challenger même s'il ne franchit pas la porte qualité")
     args = parser.parse_args(argv)
 
     print("Ingestion de data/incoming/")

@@ -283,7 +283,7 @@ def table_html(column: str, inputs: list[str], results: list[list[tuple[str, flo
         f"<tr><td>{escape(text)}</td>"
         + "".join(f'<td><span class="tag">{escape(label)}</span><small>{p:.0%}</small></td>' for label, p in top)
         + "</tr>"
-        for text, top in zip(inputs, results))
+        for text, top in zip(inputs, results, strict=True))
     return (f'<div class="replay-{"ab"[replay % 2]}"><div class="table-wrap"><table><thead><tr>'
             f"<th>{escape(column)}</th>{head}</tr></thead><tbody>{rows}</tbody></table></div>{_shooting_burst()}</div>")
 

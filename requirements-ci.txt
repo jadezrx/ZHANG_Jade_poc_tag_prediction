@@ -1,5 +1,6 @@
 # Dépendances de la CI et du pipeline (GitHub Actions) : tout sauf torch, transformers et jupyter.
 # Sans torch, les tests de BERT sont sautés ; le pipeline ne réentraîne que le modèle ML.
+# onnxruntime + tokenizers servent MiniLM (comme l'API) ; onnx construit un petit modèle dans les tests.
 scikit-learn==1.6.1
 pandas==3.1.1
 numpy==2.5.5
@@ -10,5 +11,10 @@ fastapi==0.165.2
 uvicorn==0.56.0
 httpx==0.28.1
 pytest==9.2.0
+ruff==0.17.8
 streamlit==1.68.0
 requests==2.34.2
+pyyaml==6.0.4
+onnxruntime==1.32.0
+tokenizers==0.23.3
+onnx==1.24.0

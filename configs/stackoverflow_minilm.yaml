@@ -1,0 +1,46 @@
+# Modèle de type BERT servi sur Render gratuit : MiniLM-L6 fine-tuné, exporté en ONNX et quantifié en int8.
+# Entraînement (torch, CPU, environ 6 min par epoch sur toutes les données) :
+#   python train.py --dataset data/stackoverflow_posts.csv data/added/*.csv --config configs/stackoverflow_minilm.yaml
+#   python evaluate.py --candidate build/candidates/tags_minilm --config configs/stackoverflow_minilm.yaml --promote
+# Le premier fichier est celui des données d'origine : il fixe les 20 tags et la découpe, comme pour tags_tfidf.
+name: tags_minilm
+display_name: "Tag Stack Overflow · MiniLM (ONNX int8)"
+description: >-
+  Prédit le tag principal d'une question Stack Overflow à partir de son titre. MiniLM-L6 (22 M paramètres,
+  version distillée de BERT) fine-tuné sur les titres, puis exporté en ONNX et quantifié en int8 : servi sans
+  torch, il tient dans les 512 Mo de RAM de Render.
+task: text_classification
+framework: onnx
+dataset_name: stackoverflow_posts
+target: primary_tag
+inputs:
+  - name: title
+    type: text
+    label: "Titre de la question"
+    description: "Le titre d'une question Stack Overflow, en anglais."
+    min_length: 1
+    max_length: 300
+    examples:
+      - "How to parse JSON in Python?"
+      - "Android RecyclerView not showing"
+      - "SELECT with JOIN in MySQL"
+      - "useEffect runs twice in React"
+top_k: 3
+preprocessing:
+  stackoverflow: true
+  top_k_classes: 20
+model:
+  base: minilm                # sentence-transformers/all-MiniLM-L6-v2
+  params:
+    max_length: 32            # tokens par titre, comme le BERT du notebook
+    epochs: 6
+    lr: 1.0e-4                # plus élevé que pour BERT-base (5e-5) : petit modèle
+    batch_size: 32
+    patience: 2
+    threads: 4                # le plus rapide sur CPU (mesuré : 4 > 6 > 8 > 14 threads)
+    quantize: true
+split: {test_size: 0.15, val_size: 0.15, seed: 42}
+quality_gate:
+  metric: f1_macro
+  min_value: 0.50
+  tolerance: 0.01

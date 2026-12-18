@@ -161,11 +161,12 @@ def test_reload_picks_up_new_and_broken_models(client, models_dir):
 # ---------------------------------------------------------------- tous les modèles livrés
 
 def _requires(model_dir):
-    """Les modèles « transformers » demandent torch : sautés s'il n'est pas installé (CI, image Docker)."""
+    """Un modèle est sauté si la bibliothèque de son framework manque : torch pour « transformers » (absent de la
+    CI et de l'image Docker), onnxruntime pour « onnx »."""
     import importlib.util
-    meta = read_metadata(model_dir)
-    if meta.framework == "transformers" and importlib.util.find_spec("torch") is None:
-        return pytest.mark.skip(reason="torch absent")
+    needed = {"transformers": "torch", "onnx": "onnxruntime"}.get(read_metadata(model_dir).framework)
+    if needed and importlib.util.find_spec(needed) is None:
+        return pytest.mark.skip(reason=f"{needed} absent")
     return []
 
 

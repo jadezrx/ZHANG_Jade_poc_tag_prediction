@@ -15,6 +15,7 @@ Deux modèles sont livrés :
 ```
 ├── data/
 │   ├── stackoverflow_posts.csv        # données d'origine du POC
+│   ├── examples/churn.csv             # petit dataset tabulaire synthétique (make_churn.py), exemple de config
 │   ├── incoming/                      # dépôt : un nouveau CSV posé ici déclenche le pipeline
 │   ├── added/                         # CSV validés par le pipeline, utilisés à l'entraînement
 │   └── rejected/                      # CSV refusés, avec un .errors.txt qui explique pourquoi
@@ -23,7 +24,11 @@ Deux modèles sont livrés :
 ├── src/
 │   ├── config.py                      # chemins, noms des modèles, hyperparamètres
 │   ├── data.py                        # chargement, tag principal, top 20, découpe train/val/test
-│   ├── train.py                       # script d'entraînement : python -m src.train ml|bert|all
+│   ├── train.py                       # script d'entraînement du notebook : python -m src.train ml|bert|all
+│   ├── train_config.py                # format des configs YAML (configs/*.yaml)
+│   ├── trainer.py                     # entraînement générique piloté par une config (python train.py)
+│   ├── onnx_export.py                 # export ONNX, quantification int8 et tokenizer autonome (MiniLM)
+│   ├── evaluation.py                  # métriques et porte qualité, unique (python evaluate.py, pipeline)
 │   ├── collect.py                     # collecte de nouvelles questions (dump Stack Overflow) dans data/incoming/
 │   ├── pipeline.py                    # ingestion, réentraînement, champion contre challenger, promotion
 │   ├── metadata.py                    # format de metadata.json (Pydantic) et validation des entrées
@@ -35,7 +40,9 @@ Deux modèles sont livrés :
 │   │   ├── model.joblib               #   pipeline scikit-learn (TF-IDF + régression logistique)
 │   │   ├── metadata.json              #   nom, version, tâche, champs d'entrée, labels, métriques, données
 │   │   └── history.csv                #   une ligne par exécution du pipeline
-│   └── tags_bert/                     # modèle DL (BERT + tokenizer, poids via Git LFS) et son metadata.json
+│   ├── tags_minilm/                   # MiniLM fine-tuné : model.onnx (int8), tokenizer.json, metadata.json
+│   ├── tags_bert/                     # BERT du notebook (poids via Git LFS), servi en local seulement (torch)
+│   └── churn_example/                 # exemple tabulaire (train.py + evaluate.py --promote), servi sans code
 ├── app/
 │   ├── streamlit_app.py               # application Streamlit générique : tout vient de l'API
 │   ├── form.py                        # formulaire généré depuis input_schema
@@ -46,14 +53,20 @@ Deux modèles sont livrés :
 ├── api/
 │   ├── main.py                        # API FastAPI générique : /health, /models, /models/{name}/predict, /reload
 │   └── requirements.txt               # dépendances légères de l'API, pour l'image Docker
+├── configs/                           # une config YAML par modèle : stackoverflow_tfidf, stackoverflow_minilm, example_tabular
+├── train.py                           # python train.py --dataset <csv> --config <yaml>
+├── evaluate.py                        # python evaluate.py --candidate <dossier> (porte qualité, --promote)
 ├── tests/
-│   ├── conftest.py                    # entrée valide générée depuis input_schema, petit modèle tabulaire
-│   ├── unit/                          # white box : données, metadata.json, prédicteurs, formulaire
-│   └── integration/                   # grey box : API (TestClient), client de l'API, app Streamlit, pipeline
+│   ├── conftest.py                    # markers par dossier, options des tests system, entrée valide, modèle jouet
+│   ├── unit/                          # white box : données, metadata.json, prédicteurs, formulaire, comportement du modèle
+│   ├── integration/                   # grey box : API (TestClient), client de l'API, app Streamlit, pipeline
+│   └── system/                        # black box : HTTP sur l'API lancée (docker compose, Render)
 ├── .github/workflows/                 # CI (tests) et réentraînement automatique
 ├── docs/                              # captures de la démo des checkpoints
 ├── Dockerfile                         # image Docker de l'API
 ├── .dockerignore
+├── docker-compose.yml                 # environnement dev : API + site en local (docker compose up)
+├── .env.example                       # variables de docker compose (copier en .env)
 ├── render.yaml                        # déploiement sur Render : l'API et le site
 ├── GLOSSARY.md
 ├── requirements.txt                   # tout (notebook, BERT, tests)
@@ -143,7 +156,7 @@ L'API Stack Exchange a été écartée : elle limite les appels par IP (300 par 
    - Un fichier **invalide** va dans `data/rejected/` avec un `.errors.txt`. Le pipeline continue, puis se termine avec le code 2.
 2. **Entraînement d'un challenger** sur toutes les données. Les **20 tags sont figés** (`labels` de `models/tags_tfidf/metadata.json`) : le challenger apprend les mêmes classes que le champion.
 3. **Comparaison** : champion (modèle en service) contre challenger, en F1 macro sur le **même** jeu de test.
-4. **Promotion** seulement si le challenger est meilleur (`--force` pour passer outre). `models/tags_tfidf/metadata.json` est réécrit (version, métriques, données) et une ligne est ajoutée à `models/tags_tfidf/history.csv`.
+4. **Promotion** si le challenger franchit la **porte qualité** de `configs/stackoverflow_tfidf.yaml` : F1 macro ≥ 0.50 et au plus 0.01 de moins que le champion (`--force` pour passer outre). C'est la même règle que `python evaluate.py` (voir plus bas). `models/tags_tfidf/metadata.json` est réécrit (version, métriques, données) et une ligne est ajoutée à `models/tags_tfidf/history.csv`.
 
 **Découpe stable** : les posts d'origine gardent la découpe du POC, et les posts ajoutés sont répartis selon un hachage de leur `post_id` (70 / 15 / 15). Un post ne change jamais de jeu. Un modèle n'est donc jamais évalué sur des posts qui ont servi à entraîner le précédent.
 
@@ -157,7 +170,7 @@ L'API Stack Exchange a été écartée : elle limite les appels par IP (300 par 
 
 Le **test complet** grandit avec les données. Chaque ligne de `models/tags_tfidf/history.csv` compare donc le champion et le challenger sur le jeu de test du moment, le même pour les deux. Le **test d'origine** (491 posts) ne change jamais : il sert de repère d'une version à l'autre. Depuis la v2, le modèle ML dépasse BERT sur ce test (0.509). BERT n'a été entraîné que sur les données d'origine.
 
-Seul le F1 macro du test complet décide de la promotion. Les autres scores peuvent baisser légèrement d'une version à l'autre : le top-3 sur le test d'origine est passé de 0.819 à 0.805 en v3.
+Seul le F1 macro du test complet décide de la promotion (v2 et v3 ont été promues avec l'ancienne règle, « strictement meilleur » ; la tolérance de 0.01 évite de rejeter un modèle entraîné sur plus de données pour un écart de bruit). Les autres scores peuvent baisser légèrement d'une version à l'autre : le top-3 sur le test d'origine est passé de 0.819 à 0.805 en v3.
 
 ### Automatisation (GitHub Actions)
 
@@ -204,6 +217,58 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+## Lancer en local (environnement dev)
+
+Trois environnements : **dev** en local avec Docker Compose, **preprod** et **prod** sur Render. En local, un seul environnement suffit ; sur le plan gratuit de Render, on évite ainsi d'avoir six services.
+
+**Avec Docker** (Docker Desktop lancé) :
+
+```bash
+cp .env.example .env            # facultatif : modèle par défaut, jeton de /reload, commit affiché
+docker compose up --build
+```
+
+- API : http://localhost:8000/docs (`/health` renvoie `"env": "dev"`)
+- Site : http://localhost:8501. Il attend que l'API soit saine (healthcheck sur `/health`) avant de démarrer.
+
+`docker-compose.yml` reprend les deux images de Render (`Dockerfile` et `app/Dockerfile`) et ajoute :
+
+| Réglage | Pourquoi |
+|---|---|
+| `./models` monté en lecture seule sur `/app/models` | un modèle déposé dans `models/<nom>/` est servi après `POST /reload`, sans reconstruire l'image |
+| `mem_limit: 512m` sur l'API | la RAM du plan gratuit de Render : si l'API dépasse, le conteneur est tué, comme sur Render |
+| `API_URL=http://api:8000` pour le site | le site appelle l'API par son nom de service sur le réseau de Compose |
+| healthcheck en Python | `curl` n'est pas dans l'image `python:3.13-slim` |
+
+Ajouter un modèle sans rien reconstruire :
+
+```bash
+# déposer models/<nom>/ (fichier du modèle + metadata.json), puis :
+curl -X POST -H "Authorization: Bearer dev-token" localhost:8000/reload
+```
+
+Le modèle apparaît dans le site en moins d'une minute (cache de 60 s), ou tout de suite avec *Rafraîchir*.
+
+Le volume monte **tout** `models/`, y compris `models/tags_bert/`, exclu de l'image. Sans torch dans l'image, l'API ne peut pas le charger : elle le range dans `errors` de `/health` (`No module named 'torch'`) et sert les autres modèles. Ce choix est volontaire : il montre qu'un modèle en erreur ne bloque pas les autres.
+
+Mesures (Docker Desktop, Windows 11, décembre 2026) :
+
+| | Image (décompressée / compressée) | RAM au repos (`docker stats`) |
+|---|---|---|
+| API (`Dockerfile`) | 711 Mo / 172 Mo | 178 Mio sur 512 (avec `tags_tfidf` et un modèle tabulaire jouet ; RSS lu par `/health` : environ 220 Mo) |
+| Site (`app/Dockerfile`) | 809 Mo / 185 Mo | 55 Mio |
+
+L'API tient donc largement dans les 512 Mo de Render.
+
+**Sans Docker** (venv), l'API puis le site dans un autre terminal :
+
+```bash
+uvicorn api.main:app --port 8000
+API_URL=http://127.0.0.1:8000 streamlit run app/streamlit_app.py
+```
+
+En local hors Docker, l'API sert aussi BERT si torch est installé.
+
 ## Utiliser les modèles
 
 ```python
@@ -237,6 +302,50 @@ python -m src.train all
 
 - **Sorties** : les modèles sont enregistrés dans `models/tags_tfidf/` et `models/tags_bert/`. Leur `metadata.json` est mis à jour (labels, métriques, données). Les métriques sur le test sont aussi affichées à la fin.
 - **Modèle ML** : seule la régression logistique est retenue (`C` ∈ {1, 3, 10, 30}), car l'API a besoin de probabilités. LinearSVC n'en fournit pas, et elle n'avait pas gagné dans le notebook.
+
+## Réentraîner sur un nouveau dataset
+
+Un nouveau dataset (texte ou tabulaire) ne demande **pas de code** : une config YAML, puis deux commandes.
+
+1. **Déposer le CSV** dans `data/` : une ligne par exemple, une colonne cible, des colonnes d'entrée.
+2. **Écrire une config** dans `configs/`, en copiant `configs/example_tabular.yaml` (tabulaire) ou `configs/stackoverflow_tfidf.yaml` (texte). Il faut au minimum `name`, `task`, `target`, `inputs` (les noms des colonnes) et `model.base`. Pour le tabulaire, le type de chaque champ, ses bornes, ses choix et sa valeur par défaut sont déduits des données ; `preprocessing.top_k_classes` limite le nombre de classes.
+3. **Entraîner puis évaluer** :
+
+```bash
+python train.py --dataset data/examples/churn.csv --config configs/example_tabular.yaml
+# -> build/candidates/churn_example/ : model.joblib, metadata.json (version = production + 1), test.csv
+
+python evaluate.py --candidate build/candidates/churn_example --config configs/example_tabular.yaml
+python evaluate.py --candidate build/candidates/churn_example --config configs/example_tabular.yaml --promote
+# --promote copie le candidat dans models/churn_example/ s'il franchit la porte ; l'API le sert après
+# redéploiement ou POST /reload, et le Streamlit génère son formulaire.
+```
+
+`models/churn_example/` a été produit exactement ainsi (F1 macro 0.80 sur 120 clients de test) : il apparaît dans le Streamlit avec un formulaire de 5 champs (nombres, liste, case à cocher), sans aucune ligne de code propre à ce dataset. Comme l'API choisit sinon le premier modèle par ordre alphabétique, `DEFAULT_MODEL=tags_tfidf` est fixé dans `render.yaml` et `.env.example`.
+
+| Clé de config | Rôle |
+|---|---|
+| `name`, `display_name`, `description` | dossier `models/<name>/` et textes affichés par le Streamlit |
+| `task` | `text_classification` ou `tabular` |
+| `target`, `inputs` | colonne à prédire, colonnes d'entrée (format de `input_schema` : `type`, `label`, `minimum`, `choices`…) |
+| `preprocessing` | `stackoverflow: true` (une ligne par couple post/tag → tag principal), `top_k_classes: k` |
+| `model.base`, `model.params` | `tfidf_logreg` (texte), `logreg` ou `hist_gradient_boosting` (tabulaire) ; `C_grid: [1, 3]` essaie chaque valeur et garde la meilleure en validation. Texte de type BERT : `minilm` ou `distilbert` avec `framework: onnx` (params : `epochs`, `lr`, `max_length`, `batch_size`, `patience`, `threads`, `quantize`, `pretrained`) |
+| `split` | `test_size`, `val_size`, `seed` (découpe stratifiée) |
+| `quality_gate` | `metric` (f1_macro, accuracy, top3_accuracy), `min_value` (seuil absolu), `tolerance` (perte tolérée face à la production) |
+
+**La porte qualité** (`src/evaluation.py`, la même pour `evaluate.py` et le pipeline). Le candidat et la production sont chargés par leur prédicteur, comme dans l'API, et évalués sur **le même jeu de test** (celui du candidat).
+
+- Le candidat doit atteindre `min_value`.
+- Si la production a les mêmes labels et les mêmes champs, il peut perdre au plus `tolerance` face à elle.
+- Sinon (nouveau dataset, nouvelles classes), la production n'est pas comparable : seul le seuil absolu compte, et la sortie le dit.
+
+Code de sortie : **0** accepté, **1** refusé, **2** erreur d'entrée (config, CSV ou dossier invalide). Le rapport est affiché en tableau, écrit dans `build/evaluation.json`, et ajouté au résumé du job sur GitHub Actions (`GITHUB_STEP_SUMMARY`). `build/` n'est pas commité.
+
+**Métriques** écrites dans `metadata.json` : F1 macro, accuracy, top-3 accuracy (au-delà de 3 classes) et latence d'une prédiction pour une entrée, moyenne (`latency_ms`) et 95e centile (`latency_p95_ms`). Elles sont calculées par le prédicteur de l'API sur le dossier écrit, donc le modèle est vérifié de bout en bout avant d'arriver en production.
+
+**Exemple : le modèle en service.** `python train.py --dataset data/stackoverflow_posts.csv --config configs/stackoverflow_tfidf.yaml` retrouve exactement la v1 (F1 macro 0.504 sur le test d'origine, `C = 3`). `evaluate.py` la refuse face à la v3 (0.537 sur ce même test, entraînée sur 7 fois plus de données) : code de sortie 1. Plusieurs CSV peuvent être passés à `--dataset`.
+
+Avec `preprocessing.stackoverflow` et plusieurs CSV, **le premier fichier est celui des données d'origine** : comme dans le pipeline, il fixe les 20 tags (leur ordre) et sa découpe stratifiée, et les posts des fichiers ajoutés sont répartis par `hash_split`. `train.py` produit alors exactement les jeux train / val / test du pipeline : tous les modèles Stack Overflow sont comparés sur le même test que `tags_tfidf`.
 
 ## Checkpoints du modèle deep learning
 
@@ -323,6 +432,46 @@ curl -X POST localhost:8000/models/tags_tfidf/predict -H "Content-Type: applicat
 | `APP_ENV` | `dev`, `preprod` ou `prod`, renvoyé par `/health` | `dev` |
 | `RELOAD_TOKEN` | jeton de `POST /reload` | aucun : `/reload` répond `503` |
 
+## Modèle BERT léger : MiniLM en ONNX
+
+Le BERT du notebook (`bert-base-uncased`, 110 M paramètres, 419 Mo) demande torch : trop lourd pour les 512 Mo de RAM de Render gratuit. Il est remplacé en ligne par **`tags_minilm`** : MiniLM-L6 fine-tuné, exporté en ONNX et quantifié en int8, servi avec onnxruntime et tokenizers seulement.
+
+```bash
+# fine-tuning (torch, CPU) + export ONNX + quantification : build/candidates/tags_minilm/
+python train.py --dataset data/stackoverflow_posts.csv data/added/*.csv --config configs/stackoverflow_minilm.yaml
+python evaluate.py --candidate build/candidates/tags_minilm --config configs/stackoverflow_minilm.yaml --promote
+```
+
+**Choix de la base.** `sentence-transformers/all-MiniLM-L6-v2` : 22 M paramètres (6 couches, dimension 384), le plus léger des candidats du sujet. DistilBERT (66 M) pèserait 3 fois plus et serait 3 fois plus lent pour un gain incertain sur des titres d'environ 8 mots ; il reste disponible avec `model.base: distilbert`. MiniLM-L6 est déjà distillé et entraîné sur des paires de phrases, un bon point de départ pour des textes courts.
+
+**Entraînement.** `train_bert` (le même code que pour le BERT du notebook, base paramétrable) sur les 17 509 titres d'entraînement, 32 tokens, `lr = 1e-4`, poids de classes équilibrés, arrêt précoce sur le F1 macro de validation. Sur CPU (4 threads, le plus rapide mesuré) : environ 8 min par epoch, 6 epochs, **52 min** au total ; le meilleur modèle est celui de l'epoch 5 (F1 val 0.617). Les checkpoints (`build/checkpoints/tags_minilm/`) permettent de reprendre après une coupure ; ils sont effacés à la fin.
+
+**Export.** `src/onnx_export.py` : `torch.onnx.export` (opset 17, axes batch et séquence dynamiques), puis `quantize_dynamic` (poids int8, une échelle par canal). Le trainer vérifie l'export (probabilités ONNX fp32 contre torch : écart max 3e-6, seuil 1e-2) et ne garde l'int8 que s'il perd moins de 1 pt de F1 macro. Les labels sont écrits dans les métadonnées du fichier ONNX : au chargement, le prédicteur vérifie qu'ils sont ceux de `metadata.json`, dans le même ordre.
+
+**Mesures**, sur le même jeu de test que `tags_tfidf` (3 811 titres ; `train.py` reproduit la découpe du pipeline) :
+
+| | TF-IDF + logreg (`tags_tfidf` v3) | MiniLM ONNX fp32 | **MiniLM ONNX int8 (`tags_minilm`)** | BERT base (notebook, `tags_bert`) |
+|---|---|---|---|---|
+| F1 macro | 0.6136 | 0.6228 | **0.6236** | 0.509 (test d'origine, 491 titres) |
+| Accuracy | 0.6342 | — | **0.6395** | 0.538 (idem) |
+| Top-3 accuracy | 0.8313 | — | **0.8475** | 0.725 (idem) |
+| Taille du fichier | 23 Mo | 91 Mo | **23 Mo** | 419 Mo |
+| Latence par titre, moyenne / p95 (batch 1, CPU, 1 thread) | 13.1 / 17.1 ms | — | **3.9 / 6.4 ms** | 10.7 ms (GPU) |
+| Servi sur Render | oui | — | **oui** | non (torch) |
+
+| Image Docker de l'API | Avant (TF-IDF + exemple tabulaire) | Après (+ onnxruntime, tokenizers, MiniLM) |
+|---|---|---|
+| Taille (`docker images`) | 712 Mo | 926 Mo |
+| Taille compressée (envoyée au registre) | 172 Mo | 234 Mo |
+| RAM de l'API (`/health` → `memory_mb`, `mem_limit: 512m`) | ~180 Mo | 296 Mo au démarrage, 329 Mo après un lot de 100 titres |
+
+- **MiniLM fait mieux que TF-IDF** sur les trois métriques, et il est 3 fois plus rapide par titre. La quantification int8 divise la taille par 4 sans perte mesurable (F1 0.6228 → 0.6236, dans le bruit).
+- `tags_tfidf` **reste le modèle par défaut** : c'est lui que le pipeline réentraîne automatiquement à chaque nouveau fichier. MiniLM se réentraîne à la main (52 min de CPU, trop long pour un runner GitHub gratuit). Changer `DEFAULT_MODEL` suffit pour en faire le modèle par défaut.
+- Le Streamlit le propose **sans aucune modification de son code** : il apparaît dans `/models`, avec son formulaire généré depuis `input_schema`.
+- **Pas de Git LFS** : le fichier int8 (23 Mo) est commité directement, comme le `.joblib` (sous le seuil d'avertissement de GitHub, 50 Mo par fichier) : la question du support de LFS par Render ne se pose donc pas.
+- Threads de calcul d'onnxruntime : variable `ONNX_THREADS` (défaut 1, adapté à la fraction de CPU de Render gratuit).
+- **`tags_bert` reste dans le dépôt, servi en local seulement** : c'est la référence du notebook (comparaison du POC). Il est exclu de l'image Docker (`.dockerignore`) ; en ligne, MiniLM le remplace.
+
 ## Docker et déploiement sur Render
 
 Deux services sont déployés sur Render, chacun avec son image Docker :
@@ -338,7 +487,7 @@ Le site ne charge aucun modèle : il lit tout dans l'API et lui envoie les entr�
 
 L'API est déployée sur Render : **https://tag-prediction-zhang-jade.onrender.com/docs**
 
-Elle est empaquetée dans une image Docker. L'image contient `src/`, `api/` et **tout le dossier `models/`**, avec les dépendances de `api/requirements.txt`. Un nouveau dossier de modèle est donc embarqué sans modifier le Dockerfile. `.dockerignore` exclut les données et `models/tags_bert/` (torch n'est pas dans l'image).
+Elle est empaquetée dans une image Docker. L'image contient `src/`, `api/` et **tout le dossier `models/`**, avec les dépendances de `api/requirements.txt`. Un nouveau dossier de modèle est donc embarqué sans modifier le Dockerfile. `.dockerignore` exclut les données et `models/tags_bert/` (torch n'est pas dans l'image). Le modèle de type BERT servi en ligne est `tags_minilm`, en ONNX : onnxruntime et tokenizers suffisent (voir [Modèle BERT léger](#modèle-bert-léger--minilm-en-onnx)).
 
 ```bash
 docker build -t tag-prediction-api .
@@ -354,7 +503,7 @@ docker build -f app/Dockerfile -t tag-prediction-app .
 docker run -p 8501:8501 -e API_URL=https://tag-prediction-zhang-jade.onrender.com tag-prediction-app
 ```
 
-Puis ouvrir http://localhost:8501. Sans `-e API_URL=...`, le site utilise le modèle ML inclus dans l'image.
+Puis ouvrir http://localhost:8501. Sans `-e API_URL=...`, le site affiche une erreur : il ne charge aucun modèle lui-même. Pour lancer l'API et le site ensemble, voir [Lancer en local](#lancer-en-local-environnement-dev).
 
 ### Render
 
@@ -390,21 +539,47 @@ L'application s'ouvre sur http://localhost:8501. Sans `API_URL`, elle affiche un
 
 ## Tests
 
+Trois niveaux, un dossier chacun. Le marker pytest (`unit`, `integration`, `system`) est posé automatiquement d'après le dossier (`tests/conftest.py`) ; `slow` marque en plus les tests qui entraînent un modèle. Chaque fichier commence par son type : `# White box`, `# Grey box` ou `# Black box`.
+
+| Niveau | Type | Ce qu'on teste |
+|---|---|---|
+| `tests/unit/` | White box | une fonction ou une classe isolée, en connaissant le code |
+| `tests/integration/` | Grey box | l'API (TestClient) et l'app (AppTest) avec de vrais modèles, sans réseau |
+| `tests/system/` | Black box | l'API lancée, par HTTP seulement ; rien du projet n'est importé |
+
 ```bash
-python -m pytest -v
+python -m pytest -q                  # unit + integration (system exclu par défaut : il faut une API lancée)
+python -m pytest -m unit             # un seul niveau
+python -m pytest -m integration
+python -m pytest -m "not slow"       # sans les tests qui entraînent un modèle
+
+# system : contre docker compose en local…
+docker compose up -d --build
+python -m pytest -m system tests/system --base-url http://localhost:8000 --expected-env dev
+# …ou contre une URL Render (attend jusqu'à 120 s le réveil du service)
+python -m pytest -m system tests/system --base-url https://<api>.onrender.com --expected-commit <sha>
+
+ruff check .                         # lint (règles E, F, I, B, UP ; config dans pyproject.toml)
 ```
 
-| Fichier | Ce qui est vérifié |
-|---|---|
-| `tests/unit/test_data.py` | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique aux `labels` du modèle livré |
-| `tests/unit/test_collect.py` | conversion du dump Stack Overflow au format du projet |
-| `tests/unit/test_metadata.py` | chaque `metadata.json` livré est valide ; les erreurs de format sont détectées ; validation des entrées générée depuis `input_schema` |
-| `tests/unit/test_predictors.py` | factory des prédicteurs ; top-k trié ; classes du modèle réordonnées selon `labels` ; un modèle cassé n'empêche pas les autres de se charger |
-| `tests/integration/test_api.py` | toutes les routes avec de vrais modèles ; erreurs 422 (jamais 500) ; `/reload` protégé et qui voit un modèle déposé ; **chaque modèle de `models/` sert une prédiction** (un nouveau modèle est testé sans écrire de test) |
-| `tests/integration/test_pipeline.py` | ingestion des fichiers déposés ; champion contre challenger ; `metadata.json` réécrit et toujours valide |
-| `tests/unit/test_form.py` | chaque type de champ de `input_schema` donne le bon widget (bornes, choix, exemples) ; entrée envoyée à l'API (textes nettoyés, images en base64, champs obligatoires vides signalés) |
-| `tests/integration/test_api_client.py` | le client de l'app contre l'API : réponses, erreur 404, erreurs 422 rendues lisibles |
-| `tests/integration/test_app.py` | l'app (AppTest) branchée sur l'API : badge d'environnement, toutes les métriques, formulaire généré pour un modèle tabulaire, prédictions, exemples, lot ; **rien d'affiché qui ne vienne de l'API** ; un modèle ajouté + `/reload` apparaît ; API absente ou injoignable → message d'erreur |
+`--base-url` peut aussi venir de la variable `API_BASE_URL`. `--expected-env` et `--expected-commit` vérifient que `/health` sert bien l'environnement et le commit attendus (utile après un déploiement). `ruff format` n'est pas imposé : le code aligne ses commentaires à la main.
+
+| Fichier | Type | Ce qui est vérifié |
+|---|---|---|
+| `tests/unit/test_data.py` | White box | tag principal (plus petite position, même sans position 0) ; top 20 trié par fréquence ; découpe 70/15/15 disjointe, stratifiée et reproductible ; ordre des tags identique aux `labels` du modèle livré |
+| `tests/unit/test_collect.py` | White box | conversion du dump Stack Overflow au format du projet |
+| `tests/unit/test_metadata.py` | White box | chaque `metadata.json` livré est valide ; les erreurs de format sont détectées ; validation des entrées générée depuis `input_schema` |
+| `tests/unit/test_predictors.py` | White box | factory des prédicteurs ; top-k trié ; classes du modèle réordonnées selon `labels` ; un modèle cassé n'empêche pas les autres de se charger |
+| `tests/unit/test_form.py` | White box | chaque type de champ de `input_schema` donne le bon widget (bornes, choix, exemples) ; entrée envoyée à l'API (textes nettoyés, images en base64, champs obligatoires vides signalés) |
+| `tests/unit/test_model_behaviour.py` | White box | comportement du modèle livré : la casse et la ponctuation finale ne changent pas le tag ; des titres évidents (JSON en Python, JOIN en MySQL…) ont le bon tag dans le top 3 ; fichier sous 100 Mo ; probabilités qui somment à 1 |
+| `tests/integration/test_api.py` | Grey box | toutes les routes avec de vrais modèles ; erreurs 422 (jamais 500) ; `/reload` protégé et qui voit un modèle déposé ; **chaque modèle de `models/` sert une prédiction** (un nouveau modèle est testé sans écrire de test) |
+| `tests/unit/test_train_config.py` | White box | configs livrées valides ; erreurs de config expliquées (clé inconnue, base inconnue, cible dans les entrées…) ; grille de paramètres ; `input_schema` complété depuis les données (type, bornes, choix) ; classes trop rares refusées |
+| `tests/unit/test_quality_gate.py` | White box | règles de la porte : meilleur, égal, moins bon dans la tolérance, hors tolérance, sous le seuil, sans production ; top-3 seulement au-delà de 3 classes ; production comparable seulement avec les mêmes labels et champs |
+| `tests/integration/test_pipeline.py` | Grey box (`slow`) | ingestion des fichiers déposés ; champion contre challenger ; `metadata.json` réécrit et toujours valide |
+| `tests/integration/test_train_evaluate.py` | Grey box (`slow`) | `train.py` puis `evaluate.py` sur le CSV tabulaire d'exemple : promu, **servi par l'API et traduit en formulaire** sans code spécifique ; échantillon Stack Overflow ; candidat volontairement mauvais (`C = 0.0001`) refusé (code 1) ; labels différents → production non comparable ; erreurs d'entrée → code 2 |
+| `tests/integration/test_api_client.py` | Grey box | le client de l'app contre l'API : réponses, erreur 404, erreurs 422 rendues lisibles |
+| `tests/integration/test_app.py` | Grey box | l'app (AppTest) branchée sur l'API : badge d'environnement, toutes les métriques, formulaire généré pour un modèle tabulaire, prédictions, exemples, lot ; **rien d'affiché qui ne vienne de l'API** ; un modèle ajouté + `/reload` apparaît ; API absente ou injoignable → message d'erreur |
+| `tests/system/test_smoke.py` | Black box | `/health` répond `ok` (avec l'environnement et le commit attendus) ; `/models` non vide ; **chaque modèle servi prédit** sur une entrée construite depuis son `input_schema` ; entrée invalide → 422 ; modèle inconnu → 404 ; `/reload` sans jeton → 401 ou 503 |
 
 ## Relancer le POC
 
@@ -436,3 +611,4 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Version du modèle exposée par l'API (`/health`, `/models`) et affichée dans le site
 - ✅ GitHub Actions : tests à chaque push, réentraînement automatique et redéploiement
 - ✅ Boucle complète testée sur GitHub : upload d'un CSV, puis modèle v3 en ligne sur Render
+- ✅ Modèle de type BERT léger servi en ligne : MiniLM-L6 en ONNX int8 (23 Mo, F1 macro 0.624, sans torch)

@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from src.config import ML_MODEL_DIR, TOP_K
-from src.data import keep_top_tags, load_dataset, primary_tags, split
+from src.data import keep_top_tags, load_dataset, primary_tags
 from src.metadata import read_metadata
 
 
@@ -96,7 +96,7 @@ def test_top_tags_match_delivered_model(dataset):
 
 # ---------------------------------------------------------------- fichiers ajoutés
 
-from src.config import DATA_PATH                                         # noqa: E402
+from src.config import DATA_PATH  # noqa: E402
 from src.data import clean, data_files, hash_split, load_full_dataset, load_raw, validate  # noqa: E402
 
 GOOD = make_raw([(10, "How to sort a list?", "python", 0), (10, "How to sort a list?", "list", 1)])
@@ -147,7 +147,7 @@ def test_hash_split_is_stable_and_balanced():
 def test_full_dataset_without_added_files_is_the_original_split(dataset):
     *sets, top_tags = dataset
     full = load_full_dataset(top_tags, files=[DATA_PATH])
-    for a, b in zip(sets, full):
+    for a, b in zip(sets, full, strict=True):
         assert a.post_id.tolist() == b.post_id.tolist()
 
 
@@ -162,6 +162,6 @@ def test_full_dataset_with_added_file(tmp_path, dataset):
     full = load_full_dataset(top_tags, files=data_files(added))
     ids = [set(d.post_id) for d in full]
     assert not (ids[0] & ids[1]) and not (ids[0] & ids[2]) and not (ids[1] & ids[2])
-    for orig, new in zip(sets, full):                      # les posts d'origine restent dans leur jeu
+    for orig, new in zip(sets, full, strict=True):         # les posts d'origine restent dans leur jeu
         assert set(orig.post_id) <= set(new.post_id)
     assert sum(len(d) for d in full) == sum(len(d) for d in sets) + 400

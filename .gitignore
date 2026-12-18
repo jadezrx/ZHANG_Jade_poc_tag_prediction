@@ -8,3 +8,10 @@ __pycache__/
 checkpoints/
 *.log
 *.zip
+
+# Variables locales de docker compose (modèle : .env.example)
+.env
+
+# Candidats et rapports de train.py / evaluate.py ; jeu de test d'un candidat écrit directement dans models/
+build/
+models/*/test.csv

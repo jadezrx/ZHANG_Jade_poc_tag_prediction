@@ -7,8 +7,7 @@ import pytest
 
 from src.config import ML_MODEL_DIR
 from src.metadata import ModelMetadata, read_metadata
-from src.predictors import (PREDICTORS, SklearnPredictor, UnsupportedModel, create_predictor, text_of,
-                            top_labels)
+from src.predictors import PREDICTORS, SklearnPredictor, UnsupportedModel, create_predictor, text_of, top_labels
 from src.registry import ModelRegistry
 from tests.conftest import TABULAR_LABELS, write_tabular_model
 

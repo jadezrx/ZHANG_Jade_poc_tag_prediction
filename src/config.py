@@ -6,12 +6,14 @@ DATA_PATH = ROOT / "data" / "stackoverflow_posts.csv"   # données d'origine du 
 INCOMING_DIR = ROOT / "data" / "incoming"              # dépôt : les nouveaux CSV arrivent ici
 ADDED_DIR = ROOT / "data" / "added"                    # CSV validés par le pipeline, utilisés à l'entraînement
 MODELS_DIR = ROOT / "models"
+CONFIGS_DIR = ROOT / "configs"                         # configs d'entraînement (train.py, evaluate.py)
 
 # Un dossier par modèle dans models/ : le fichier du modèle et son metadata.json (voir src/metadata.py)
 ML_MODEL_DIR = MODELS_DIR / "tags_tfidf"      # modèle ML en service, réentraîné par le pipeline
 BERT_MODEL_DIR = MODELS_DIR / "tags_bert"     # BERT du notebook (torch : en local seulement)
 ML_MODEL_FILE = "model.joblib"
 CHECKPOINTS_DIR = MODELS_DIR / "checkpoints"  # checkpoints de BERT (ignorés par git)
+ML_CONFIG = CONFIGS_DIR / "stackoverflow_tfidf.yaml"  # sa config (porte qualité du pipeline)
 HISTORY_FILE = "history.csv"        # dans le dossier du modèle ML : une ligne par exécution du pipeline
 
 # Données

@@ -1,0 +1,37 @@
+# Modèle texte en service : tag principal d'une question Stack Overflow à partir de son titre.
+# python train.py --dataset data/stackoverflow_posts.csv --config configs/stackoverflow_tfidf.yaml
+name: tags_tfidf
+display_name: "Tag Stack Overflow · TF-IDF + régression logistique"
+description: >-
+  Prédit le tag principal d'une question Stack Overflow à partir de son titre. TF-IDF sur les mots et les
+  caractères, puis régression logistique (C choisi en validation). Réentraîné par le pipeline quand de nouvelles
+  données arrivent.
+task: text_classification
+framework: sklearn
+dataset_name: stackoverflow_posts
+target: primary_tag
+inputs:
+  - name: title
+    type: text
+    label: "Titre de la question"
+    description: "Le titre d'une question Stack Overflow, en anglais."
+    min_length: 1
+    max_length: 300
+    examples:
+      - "How to parse JSON in Python?"
+      - "Android RecyclerView not showing"
+      - "SELECT with JOIN in MySQL"
+      - "useEffect runs twice in React"
+top_k: 3
+preprocessing:
+  stackoverflow: true       # une ligne par couple (post, tag) -> une ligne par post, avec son tag principal
+  top_k_classes: 20         # les 20 tags principaux les plus fréquents
+model:
+  base: tfidf_logreg
+  params:
+    C_grid: [1, 3, 10, 30]
+split: {test_size: 0.15, val_size: 0.15, seed: 42}
+quality_gate:
+  metric: f1_macro
+  min_value: 0.50           # seuil absolu
+  tolerance: 0.01           # le candidat peut perdre au plus 0.01 face à la production

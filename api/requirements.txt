@@ -1,8 +1,11 @@
 # Dépendances de l'API seule (image Docker). Pas de torch ni de transformers : les modèles framework
 # « transformers » (BERT du notebook) ne sont servis qu'en local. pandas : entrées des modèles tabulaires.
+# onnxruntime + tokenizers : modèles « onnx » (MiniLM), environ 50 Mo au lieu de plus de 700 Mo pour torch.
 fastapi==0.165.2
 uvicorn==0.56.0
 scikit-learn==1.6.1
 numpy==2.5.5
 joblib==1.6.0
 pandas==3.1.1
+onnxruntime==1.32.0
+tokenizers==0.23.3

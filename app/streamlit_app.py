@@ -204,7 +204,7 @@ def many_entries() -> None:
     st.markdown(theme.table_html(spec.name, inputs, results, replay=next_replay()), unsafe_allow_html=True)
     table = pd.DataFrame([
         {spec.name: t, **{f"choix {i}": f"{label} ({p:.0%})" for i, (label, p) in enumerate(top, start=1)}}
-        for t, top in zip(inputs, results)
+        for t, top in zip(inputs, results, strict=True)
     ])
     with st.container(horizontal=True, horizontal_alignment="center"):
         st.download_button("Télécharger en CSV", table.to_csv(index=False).encode("utf-8"),

@@ -1,0 +1,115 @@
+{
+  "name": "tags_minilm",
+  "display_name": "Tag Stack Overflow · MiniLM (ONNX int8)",
+  "description": "Prédit le tag principal d'une question Stack Overflow à partir de son titre. MiniLM-L6 (22 M paramètres, version distillée de BERT) fine-tuné sur les titres, puis exporté en ONNX et quantifié en int8 : servi sans torch, il tient dans les 512 Mo de RAM de Render.",
+  "version": 1,
+  "task": "text_classification",
+  "framework": "onnx",
+  "model_file": "model.onnx",
+  "input_schema": {
+    "fields": [
+      {
+        "name": "title",
+        "type": "text",
+        "label": "Titre de la question",
+        "description": "Le titre d'une question Stack Overflow, en anglais.",
+        "required": true,
+        "min_length": 1,
+        "max_length": 300,
+        "minimum": null,
+        "maximum": null,
+        "choices": null,
+        "default": null,
+        "examples": [
+          "How to parse JSON in Python?",
+          "Android RecyclerView not showing",
+          "SELECT with JOIN in MySQL",
+          "useEffect runs twice in React"
+        ]
+      }
+    ]
+  },
+  "labels": [
+    "c#",
+    "php",
+    "java",
+    "iphone",
+    "javascript",
+    "python",
+    "c++",
+    "asp.net",
+    "jquery",
+    ".net",
+    "sql",
+    "ruby-on-rails",
+    "html",
+    "c",
+    "android",
+    "sql-server",
+    "wpf",
+    "mysql",
+    "asp.net-mvc",
+    "objective-c"
+  ],
+  "top_k": 3,
+  "preprocessing": {
+    "max_length": 32,
+    "tokenizer": "tokenizer.json"
+  },
+  "metrics": {
+    "f1_macro": 0.6236,
+    "accuracy": 0.6395,
+    "top3_accuracy": 0.8475,
+    "latency_ms": 3.7923,
+    "latency_p95_ms": 6.0108
+  },
+  "trained_on": {
+    "dataset": "stackoverflow_posts",
+    "files": [
+      "so_2008052_2132248.csv",
+      "so_2132250_2140466.csv",
+      "stackoverflow_posts.csv"
+    ],
+    "date": "2026-12-18T18:13:13+00:00",
+    "n_train": 17509,
+    "n_val": 3766,
+    "n_test": 3811
+  },
+  "extra": {
+    "model": "minilm",
+    "params": {
+      "pretrained": "sentence-transformers/all-MiniLM-L6-v2",
+      "max_length": 32,
+      "epochs": 6,
+      "lr": 0.0001,
+      "batch_size": 32,
+      "patience": 2,
+      "threads": 4,
+      "quantize": true
+    },
+    "val_score": {
+      "f1_macro": 0.6165
+    },
+    "target": "primary_tag",
+    "preprocessing": {
+      "stackoverflow": true,
+      "top_k_classes": 20
+    },
+    "quality_gate": {
+      "metric": "f1_macro",
+      "min_value": 0.5,
+      "tolerance": 0.01
+    },
+    "onnx": {
+      "opset": 17,
+      "size_mb_fp32": 91.0,
+      "max_proba_diff_torch_onnx": 3e-06,
+      "f1_macro_torch": 0.6228,
+      "f1_macro_fp32": 0.6228,
+      "quantized": true,
+      "size_mb_int8": 23.2,
+      "f1_macro_int8": 0.6223
+    },
+    "config": "stackoverflow_minilm.yaml"
+  }
+}

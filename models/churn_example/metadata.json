@@ -1,0 +1,128 @@
+{
+  "name": "churn_example",
+  "display_name": "Résiliation client · exemple tabulaire",
+  "description": "Exemple de modèle tabulaire (données synthétiques) : prédit si un client résilie son abonnement.",
+  "version": 1,
+  "task": "tabular",
+  "framework": "sklearn",
+  "model_file": "model.joblib",
+  "input_schema": {
+    "fields": [
+      {
+        "name": "anciennete_mois",
+        "type": "integer",
+        "label": "Ancienneté (mois)",
+        "description": null,
+        "required": true,
+        "min_length": null,
+        "max_length": null,
+        "minimum": 1.0,
+        "maximum": 72.0,
+        "choices": null,
+        "default": 36,
+        "examples": []
+      },
+      {
+        "name": "forfait",
+        "type": "category",
+        "label": "Forfait",
+        "description": null,
+        "required": true,
+        "min_length": null,
+        "max_length": null,
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "essentiel",
+          "premium",
+          "standard"
+        ],
+        "default": "essentiel",
+        "examples": []
+      },
+      {
+        "name": "facture_mensuelle",
+        "type": "number",
+        "label": "Facture mensuelle (€)",
+        "description": null,
+        "required": true,
+        "min_length": null,
+        "max_length": null,
+        "minimum": 8.9,
+        "maximum": 64.79,
+        "choices": null,
+        "default": 30.825,
+        "examples": []
+      },
+      {
+        "name": "appels_support",
+        "type": "integer",
+        "label": "Appels au support (3 derniers mois)",
+        "description": null,
+        "required": true,
+        "min_length": null,
+        "max_length": null,
+        "minimum": 0.0,
+        "maximum": 7.0,
+        "choices": null,
+        "default": 1,
+        "examples": []
+      },
+      {
+        "name": "engagement",
+        "type": "boolean",
+        "label": "Sous engagement",
+        "description": null,
+        "required": true,
+        "min_length": null,
+        "max_length": null,
+        "minimum": null,
+        "maximum": null,
+        "choices": null,
+        "default": false,
+        "examples": []
+      }
+    ]
+  },
+  "labels": [
+    "non",
+    "oui"
+  ],
+  "top_k": 2,
+  "preprocessing": {},
+  "metrics": {
+    "f1_macro": 0.798,
+    "accuracy": 0.8,
+    "latency_ms": 10.0866
+  },
+  "trained_on": {
+    "dataset": "churn_synthetique",
+    "files": [
+      "churn.csv"
+    ],
+    "date": "2026-12-18T16:35:01+00:00",
+    "n_train": 360,
+    "n_val": 120,
+    "n_test": 120
+  },
+  "extra": {
+    "model": "hist_gradient_boosting",
+    "params": {
+      "max_iter": 200,
+      "learning_rate": 0.05
+    },
+    "val_score": {
+      "f1_macro": 0.7248
+    },
+    "target": "resilie",
+    "preprocessing": {
+      "stackoverflow": false
+    },
+    "quality_gate": {
+      "metric": "f1_macro",
+      "min_value": 0.7,
+      "tolerance": 0.02
+    },
+    "config": "example_tabular.yaml"
+  }
+}

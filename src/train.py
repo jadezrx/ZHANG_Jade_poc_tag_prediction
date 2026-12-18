@@ -7,12 +7,15 @@ Depuis la racine du projet :
 
 Les modèles sont enregistrés dans models/tags_tfidf/ et models/tags_bert/ (le fichier du modèle, et les
 labels, métriques et données dans leur metadata.json). Pour relancer BERT de zéro : supprimer models/checkpoints/.
+
+Pour un autre dataset ou une autre config, voir `python train.py` (src/trainer.py), qui réutilise
+`make_ml_pipeline` et `slim`.
 """
 import argparse
 import random
 import time
 import warnings
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import joblib
@@ -20,13 +23,13 @@ import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, f1_score, top_k_accuracy_score
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.utils.class_weight import compute_class_weight
 
 from src import config
 from src.data import load_dataset
-from src.metadata import TrainedOn, read_metadata
+from src.evaluation import classification_metrics
+from src.metadata import TrainedOn, read_metadata, write_metadata
 
 # scikit-learn 1.6 passe une option `iprint` que les versions récentes de scipy ne connaissent plus : sans effet
 warnings.filterwarnings("ignore", message="Unknown solver options")
@@ -46,13 +49,7 @@ def set_seed(seed: int = config.SEED):
 
 def evaluate(y_true, scores) -> dict:
     """F1 macro, accuracy et top-3 accuracy à partir d'une matrice de scores (n_titres x TOP_K)."""
-    labels = list(range(config.TOP_K))
-    y_pred = np.asarray(scores).argmax(axis=1)
-    return {
-        "f1_macro": f1_score(y_true, y_pred, average="macro", labels=labels, zero_division=0),
-        "accuracy": accuracy_score(y_true, y_pred),
-        "top3_accuracy": top_k_accuracy_score(y_true, scores, k=3, labels=labels),
-    }
+    return classification_metrics(y_true, scores)
 
 
 def _round(metrics: dict) -> dict:
@@ -97,25 +94,30 @@ def slim(pipe: Pipeline) -> Pipeline:
 
 # ---------------------------------------------------------------- modèle DL
 
-def train_bert(train_df, val_df, top_tags: list[str], ckpt_dir: Path):
-    """Fine-tuning de BERT avec checkpoints : last.pt à chaque epoch, best.pt quand le F1 val s'améliore.
+def train_bert(train_df, val_df, top_tags: list[str], ckpt_dir: Path, base: str = config.BERT_BASE,
+               max_length: int = config.MAX_LEN, epochs: int = config.EPOCHS, lr: float = config.LR,
+               batch_size: int = config.BATCH_SIZE, patience: int = config.PATIENCE):
+    """Fine-tuning d'un modèle Hugging Face (BERT par défaut) avec checkpoints : last.pt à chaque epoch,
+    best.pt quand le F1 val s'améliore.
 
-    Si ckpt_dir/last.pt existe, l'entraînement reprend là où il s'était arrêté.
-    Renvoie (modèle rechargé depuis best.pt, tokenizer).
+    `train_df` / `val_df` : colonnes `title` (texte) et `label` (indice dans `top_tags`). `base` : nom du modèle
+    pré-entraîné (bert-base-uncased, sentence-transformers/all-MiniLM-L6-v2...) ; les valeurs par défaut sont
+    celles du notebook. Si ckpt_dir/last.pt existe, l'entraînement reprend là où il s'était arrêté.
+    Renvoie (modèle rechargé depuis best.pt, en mode évaluation, tokenizer).
     """
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer, get_linear_schedule_with_warmup
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"  device : {device}")
-    tokenizer = AutoTokenizer.from_pretrained(config.BERT_BASE)
+    tokenizer = AutoTokenizer.from_pretrained(base)
 
     def make_loader(frame, shuffle):
-        enc = tokenizer(frame.title.tolist(), truncation=True, max_length=config.MAX_LEN,
+        enc = tokenizer(frame.title.tolist(), truncation=True, max_length=max_length,
                         padding="max_length", return_tensors="pt")
         ds = torch.utils.data.TensorDataset(enc["input_ids"], enc["attention_mask"], torch.tensor(frame.label.values))
         g = torch.Generator().manual_seed(config.SEED)
-        return torch.utils.data.DataLoader(ds, batch_size=config.BATCH_SIZE, shuffle=shuffle, generator=g)
+        return torch.utils.data.DataLoader(ds, batch_size=batch_size, shuffle=shuffle, generator=g)
 
     @torch.no_grad()
     def predict_probas(loader):
@@ -131,10 +133,10 @@ def train_bert(train_df, val_df, top_tags: list[str], ckpt_dir: Path):
     set_seed()
     id2label = dict(enumerate(top_tags))
     model = AutoModelForSequenceClassification.from_pretrained(
-        config.BERT_BASE, num_labels=len(top_tags), id2label=id2label,
+        base, num_labels=len(top_tags), id2label=id2label,
         label2id={t: i for i, t in id2label.items()}).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=config.LR, weight_decay=0.01)
-    total_steps = config.EPOCHS * len(train_loader)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
+    total_steps = epochs * len(train_loader)
     scheduler = get_linear_schedule_with_warmup(optimizer, int(0.1 * total_steps), total_steps)
     class_w = compute_class_weight("balanced", classes=np.arange(len(top_tags)), y=train_df.label)
     loss_fn = torch.nn.CrossEntropyLoss(weight=torch.tensor(class_w, dtype=torch.float).to(device))
@@ -156,8 +158,8 @@ def train_bert(train_df, val_df, top_tags: list[str], ckpt_dir: Path):
         start_epoch = ckpt["epoch"] + 1
         print(f"  Reprise à l'epoch {start_epoch} (best f1 = {state['best_f1']:.4f})")
 
-    for epoch in range(start_epoch, config.EPOCHS + 1):
-        if state["bad_epochs"] >= config.PATIENCE:   # arrêt précoce déjà atteint avant la coupure
+    for epoch in range(start_epoch, epochs + 1):
+        if state["bad_epochs"] >= patience:   # arrêt précoce déjà atteint avant la coupure
             break
         model.train()
         t0, running = time.time(), 0.0
@@ -182,22 +184,22 @@ def train_bert(train_df, val_df, top_tags: list[str], ckpt_dir: Path):
         else:
             state["bad_epochs"] += 1
         save_checkpoint(ckpt_dir / "last.pt", epoch)
-        if state["bad_epochs"] >= config.PATIENCE:
+        if state["bad_epochs"] >= patience:
             print("  arrêt précoce")
             break
 
     model.load_state_dict(torch.load(ckpt_dir / "best.pt", map_location=device, weights_only=False)["model"])
-    return model, tokenizer
+    return model.eval(), tokenizer
 
 
-def bert_probas(model, tokenizer, titles: list[str]) -> np.ndarray:
+def bert_probas(model, tokenizer, titles: list[str], max_length: int = config.MAX_LEN) -> np.ndarray:
     import torch
     device = next(model.parameters()).device
     model.eval()
     out = []
     with torch.no_grad():
         for i in range(0, len(titles), config.BATCH_SIZE):
-            enc = tokenizer(titles[i:i + config.BATCH_SIZE], truncation=True, max_length=config.MAX_LEN,
+            enc = tokenizer(titles[i:i + config.BATCH_SIZE], truncation=True, max_length=max_length,
                             padding=True, return_tensors="pt").to(device)
             out.append(torch.softmax(model(**enc).logits, dim=-1).cpu())
     return torch.cat(out).numpy()
@@ -212,7 +214,7 @@ def update_metadata(model_dir: Path, labels: list[str], metrics: dict, train_df,
         "labels": labels,
         "metrics": {**meta.metrics, **_round(metrics)},
         "trained_on": TrainedOn(dataset=meta.trained_on.dataset, files=[config.DATA_PATH.name],
-                                date=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                date=datetime.now(UTC).isoformat(timespec="seconds"),
                                 n_train=len(train_df), n_val=len(val_df), n_test=len(test_df)),
     })
     write_metadata(model_dir, meta)

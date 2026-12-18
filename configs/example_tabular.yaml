@@ -1,0 +1,30 @@
+# Exemple tabulaire : un dataset sans rapport avec Stack Overflow, entraîné et servi sans code spécifique.
+# python train.py --dataset data/examples/churn.csv --config configs/example_tabular.yaml
+#
+# Seuls les noms des colonnes sont obligatoires dans inputs : le type, les bornes, les choix et les valeurs
+# par défaut sont déduits des données (ici, `type` est donné pour forfait et engagement à titre d'exemple).
+name: churn_example
+display_name: "Résiliation client · exemple tabulaire"
+description: >-
+  Exemple de modèle tabulaire (données synthétiques) : prédit si un client résilie son abonnement.
+task: tabular
+framework: sklearn
+dataset_name: churn_synthetique
+target: resilie
+inputs:
+  - {name: anciennete_mois, label: "Ancienneté (mois)"}
+  - {name: forfait, type: category, label: "Forfait"}
+  - {name: facture_mensuelle, label: "Facture mensuelle (€)"}
+  - {name: appels_support, label: "Appels au support (3 derniers mois)"}
+  - {name: engagement, type: boolean, label: "Sous engagement"}
+top_k: 2
+model:
+  base: hist_gradient_boosting      # ou logreg
+  params:
+    learning_rate_grid: [0.05, 0.1]
+    max_iter: 200
+split: {test_size: 0.2, val_size: 0.2, seed: 42}
+quality_gate:
+  metric: f1_macro
+  min_value: 0.70
+  tolerance: 0.02

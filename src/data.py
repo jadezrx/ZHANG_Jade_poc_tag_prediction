@@ -116,7 +116,7 @@ def load_all(files: list[Path] | None = None) -> pd.DataFrame:
     return posts.drop_duplicates("post_id", keep="first").reset_index(drop=True)
 
 
-def hash_split(post_ids: pd.Series) -> pd.Series:
+def hash_split(post_ids: pd.Series, test_size: float = TEST_SIZE, val_size: float = VAL_SIZE) -> pd.Series:
     """Jeu ("train", "val" ou "test") d'un post ajouté, tiré de son post_id : il ne change jamais.
 
     Un post reste dans le même jeu quand d'autres données arrivent, donc un modèle n'est jamais
@@ -124,7 +124,7 @@ def hash_split(post_ids: pd.Series) -> pd.Series:
     """
     def bucket(post_id) -> str:
         h = int(hashlib.md5(str(int(post_id)).encode()).hexdigest(), 16) % 100
-        return "test" if h < TEST_SIZE * 100 else "val" if h < (TEST_SIZE + VAL_SIZE) * 100 else "train"
+        return "test" if h < test_size * 100 else "val" if h < (test_size + val_size) * 100 else "train"
     return post_ids.map(bucket)
 
 
@@ -140,4 +140,4 @@ def load_full_dataset(top_tags: list[str], files: list[Path] | None = None, base
     if added.empty:
         return sets
     which = hash_split(added.post_id)
-    return tuple(pd.concat([s, added[which == name]]) for s, name in zip(sets, ("train", "val", "test")))
+    return tuple(pd.concat([s, added[which == name]]) for s, name in zip(sets, ("train", "val", "test"), strict=True))

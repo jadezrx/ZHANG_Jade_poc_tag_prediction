@@ -49,7 +49,7 @@ class BasePredictor(ABC):
 def top_labels(probas: np.ndarray, labels: list[str], k: int) -> list[list[tuple[str, float]]]:
     """Pour chaque ligne de probabilités, les k labels les plus probables, du plus au moins probable."""
     order = np.argsort(-probas, axis=1, kind="stable")[:, :k]
-    return [[(labels[i], float(row[i])) for i in idx] for row, idx in zip(probas, order)]
+    return [[(labels[i], float(row[i])) for i in idx] for row, idx in zip(probas, order, strict=True)]
 
 
 def text_of(instance: dict, meta: ModelMetadata) -> str:
@@ -149,3 +149,64 @@ class TransformersPredictor(BasePredictor):
                                      max_length=self.max_length, return_tensors="pt")
                 out.append(torch.softmax(self.model(**enc).logits, dim=-1))
         return torch.cat(out).numpy()
+
+
+# ---------------------------------------------------------------- ONNX (modèles de type BERT, servis sans torch)
+
+def softmax(logits: np.ndarray) -> np.ndarray:
+    """Softmax ligne par ligne, stable numériquement (on retire le maximum avant l'exponentielle)."""
+    z = np.exp(logits - logits.max(axis=1, keepdims=True))
+    return z / z.sum(axis=1, keepdims=True)
+
+
+@register("text_classification", "onnx")
+class OnnxTextPredictor(BasePredictor):
+    """Un classifieur de texte exporté en ONNX (src/onnx_export.py) : onnxruntime + tokenizers, sans torch.
+
+    metadata.json : `model_file` (model.onnx), `preprocessing.tokenizer` (tokenizer.json, défaut) et
+    `preprocessing.max_length` (tokens gardés, comme à l'entraînement). Les sorties du modèle (logits) sont
+    dans l'ordre de `labels` ; si le fichier ONNX porte ses labels, on vérifie qu'ils sont identiques.
+    Threads de calcul : variable d'environnement ONNX_THREADS (défaut 1 : Render gratuit n'a qu'une fraction
+    de CPU, plusieurs threads s'y gêneraient).
+    """
+    INPUTS = {"input_ids", "attention_mask", "token_type_ids"}
+
+    def load(self) -> None:
+        import json
+        import os
+
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = int(os.environ.get("ONNX_THREADS", "1"))
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(self.model_path), options, providers=["CPUExecutionProvider"])
+        self._inputs = [i.name for i in self.session.get_inputs()]
+        unknown = set(self._inputs) - self.INPUTS
+        if unknown:
+            raise ValueError(f"entrées du modèle ONNX non prises en charge : {sorted(unknown)}")
+        n_out = self.session.get_outputs()[0].shape[-1]
+        if isinstance(n_out, int) and n_out != len(self.meta.labels):
+            raise ValueError(f"le modèle a {n_out} sorties, metadata.json déclare {len(self.meta.labels)} labels")
+        stored = self.session.get_modelmeta().custom_metadata_map.get("labels")
+        if stored is not None and json.loads(stored) != self.meta.labels:
+            raise ValueError("les labels du fichier ONNX ne sont pas ceux de metadata.json (ou pas dans le même ordre)")
+
+        prep = self.meta.preprocessing
+        self.tokenizer = Tokenizer.from_file(str(self.model_dir / prep.get("tokenizer", "tokenizer.json")))
+        self.tokenizer.enable_truncation(max_length=int(prep.get("max_length", 128)))
+        if self.tokenizer.padding is None:          # en principe réglé à l'export
+            self.tokenizer.enable_padding()
+
+    def predict_proba(self, instances: list[dict], batch_size: int = 32) -> np.ndarray:
+        texts = [text_of(i, self.meta) for i in instances]
+        out = []
+        for start in range(0, len(texts), batch_size):
+            encodings = self.tokenizer.encode_batch(texts[start:start + batch_size])
+            feed = {"input_ids": np.array([e.ids for e in encodings], dtype=np.int64),
+                    "attention_mask": np.array([e.attention_mask for e in encodings], dtype=np.int64),
+                    "token_type_ids": np.array([e.type_ids for e in encodings], dtype=np.int64)}
+            logits = self.session.run(None, {name: feed[name] for name in self._inputs})[0]
+            out.append(softmax(logits.astype(np.float64)))
+        return np.concatenate(out) if out else np.zeros((0, len(self.meta.labels)))
