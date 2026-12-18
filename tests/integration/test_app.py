@@ -1,5 +1,5 @@
 # Grey box : l'app Streamlit lancée par AppTest, branchée sur la vraie API (TestClient FastAPI, sans réseau).
-# On sait que l'app passe par `requests` : on redirige requests.get/post vers le TestClient.
+# On sait que l'app passe par une session `requests` : on redirige Session.get/post vers le TestClient.
 """L'app est générique : tout ce qu'elle affiche sur les modèles vient de l'API."""
 import re
 import shutil
@@ -33,8 +33,8 @@ def clear_cache():
 def serve(monkeypatch, models_dir: Path, **settings) -> TestClient:
     """Branche l'app sur une API qui sert `models_dir` : API_URL + requests redirigé vers le TestClient."""
     client = TestClient(create_app(Settings(models_dir=models_dir, reload_token=TOKEN, **settings)))
-    monkeypatch.setattr(requests, "get", lambda url, **kw: client.get(url))
-    monkeypatch.setattr(requests, "post", lambda url, json=None, **kw: client.post(url, json=json))
+    monkeypatch.setattr(requests.Session, "get", lambda self, url, **kw: client.get(url))
+    monkeypatch.setattr(requests.Session, "post", lambda self, url, json=None, **kw: client.post(url, json=json))
     monkeypatch.setenv("API_URL", "http://testserver")
     return client
 
@@ -99,9 +99,9 @@ def test_no_api_url_is_clear_error(monkeypatch):
 
 
 def test_api_down_shows_error(monkeypatch):
-    def refuse(url, **kw):
+    def refuse(self, url, **kw):
         raise requests.ConnectionError("connexion refusée")
-    monkeypatch.setattr(requests, "get", refuse)
+    monkeypatch.setattr(requests.Session, "get", refuse)
     monkeypatch.setenv("API_URL", "http://127.0.0.1:9")
     at = run()
     assert "ne répond pas" in at.error[0].value

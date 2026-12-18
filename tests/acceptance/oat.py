@@ -36,16 +36,22 @@ class Result:
 
 
 class Api:
-    """Petit client HTTP : get/post sur un chemin relatif à l'URL de base."""
+    """Petit client HTTP : get/post sur un chemin relatif à l'URL de base.
+
+    Une session garde la connexion ouverte (keep-alive), comme un navigateur : sans elle, chaque requête rouvre
+    une connexion TLS (mesuré sur Render : environ 2 s par requête au lieu de 190 ms), et OAT-2 mesurerait la
+    poignée de main TLS plutôt que l'API.
+    """
 
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
+        self.session = requests.Session()
 
     def get(self, path: str) -> requests.Response:
-        return requests.get(self.base_url + path, timeout=TIMEOUT)
+        return self.session.get(self.base_url + path, timeout=TIMEOUT)
 
     def post(self, path: str, **kwargs) -> requests.Response:
-        return requests.post(self.base_url + path, timeout=TIMEOUT, **kwargs)
+        return self.session.post(self.base_url + path, timeout=TIMEOUT, **kwargs)
 
 
 # ---------------------------------------------------------------- entrées construites depuis input_schema

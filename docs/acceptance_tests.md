@@ -109,6 +109,31 @@ Vérification : `/health` renvoie `commit` = le commit précédent, puis
 | OAT-4 | ✅ | 30/30 réponses attendues |
 | OAT-5 | ✅ | tags_tfidf 0,6136 ≥ 0,5 ; churn_example 0,7980 ≥ 0,7 ; tags_minilm 0,6236 ≥ 0,5 |
 
-### preprod (Render)
+### preprod (Render, 18/12/2026, commit 488b38f)
 
-À compléter après la création du Blueprint : cold start mesuré (OAT-1), p50/p95 (OAT-2), RAM (OAT-3).
+Services créés à la main (branche `preprod`, réglages de `render.yaml`), URLs sans suffixe.
+`python tests/acceptance/oat.py https://tag-prediction-zhang-jade-preprod.onrender.com --expected-env preprod --expected-commit 488b38f` :
+**5/5 PASS** (mesures depuis un poste en France).
+
+| Test | Résultat | Mesure |
+|---|---|---|
+| OAT-1 | ✅ | 200 en 2,1 s (service déjà réveillé) ; `env=preprod`, `commit=488b38f`, 3 modèles chargés, aucun en erreur |
+| OAT-2 | ✅ | `tags_tfidf`, 50 requêtes : p50 208 ms, p95 258 ms |
+| OAT-3 | ✅ | 316 Mo sur 512 Mo |
+| OAT-4 | ✅ | 30/30 réponses attendues |
+| OAT-5 | ✅ | mêmes métriques qu'en dev (modèles identiques) |
+
+**Constat sur la latence.** Le premier passage donnait p50 1 519 ms, p95 1 934 ms (FAIL). La mesure séparée montre
+que le temps venait de la connexion et non de l'API :
+
+| Requête | Nouvelle connexion à chaque fois | Connexion gardée ouverte |
+|---|---|---|
+| `GET /health` | ~2 100 ms | ~190 ms |
+| `predict` tags_tfidf / tags_minilm / churn_example | — | 187 / 198 / 190 ms |
+
+Chaque nouvelle connexion refait la poignée de main TLS à travers Cloudflare jusqu'au serveur Render (~2 s) ;
+avec une connexion ouverte, il ne reste que l'aller-retour réseau (~190 ms, identique pour `/health` et pour les
+modèles : le calcul est négligeable). `oat.py` et le client du site (`app/api_client.py`) utilisent donc une
+session `requests` (keep-alive), comme un navigateur.
+
+Cold start (service endormi après ~15 min) : à mesurer au prochain réveil (OAT-1 affiche le temps).

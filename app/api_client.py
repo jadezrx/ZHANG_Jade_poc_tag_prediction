@@ -9,6 +9,11 @@ import requests
 
 TIMEOUT = 90   # secondes : sur le plan gratuit de Render, l'API met jusqu'à ~1 min à se réveiller
 
+# Session partagée : la connexion à l'API reste ouverte (keep-alive) d'une prédiction à l'autre. Sans elle, chaque
+# appel rouvre une connexion TLS, ce qui coûte bien plus cher que la prédiction elle-même (mesuré entre la France et
+# la preprod Render : environ 2 s au lieu de 190 ms).
+_SESSION = requests.Session()
+
 
 class ApiError(Exception):
     """L'API a répondu avec une erreur (4xx, 5xx). Le message est le `detail` de l'API, rendu lisible."""
@@ -41,9 +46,9 @@ def error_message(detail: Any) -> str:
 
 
 class ApiClient:
-    def __init__(self, base_url: str, client=requests):
+    def __init__(self, base_url: str, client=None):
         self.base_url = base_url.rstrip("/")
-        self.client = client          # requests, ou un TestClient FastAPI dans les tests
+        self.client = client or _SESSION      # une session requests, ou un TestClient FastAPI dans les tests
 
     def _check(self, response) -> Any:
         if response.status_code >= 400:
