@@ -3,9 +3,12 @@
 #   prod    : branche `main`     -> tag-prediction-zhang-jade / -app (noms de la v1 : les URLs publiques ne changent pas)
 # Le dev tourne en local (docker-compose.yml). Marche à suivre : docs/acceptance_tests.md, section « Render ».
 #
-# autoDeployTrigger: checksPass -> Render ne déploie un commit que si les checks GitHub (CI) sont verts.
-# buildFilter -> un service ne se reconstruit que si un fichier qu'il embarque change (ex. : le site ne se
-#   reconstruit pas pour un nouveau modèle, l'API pas pour un changement de thème).
+# Preprod : autoDeployTrigger "off" ; .github/workflows/preprod.yml teste les images, puis déploie les 2 services
+#   par leur deploy hook et lance les OAT. (Avec checksPass, Render attendrait la fin de ce workflow, qui attend
+#   Render : blocage.) Le hook reconstruit toujours le service : l'API sert le commit testé, sans buildFilter.
+# Prod : autoDeployTrigger: checksPass -> Render ne déploie un commit de main que si les checks GitHub (CI) sont
+#   verts ; buildFilter -> un service ne se reconstruit que si un fichier qu'il embarque change (ex. : le site ne
+#   se reconstruit pas pour un nouveau modèle, l'API pas pour un changement de thème).
 # Les variables propres à un environnement (APP_ENV, DEFAULT_MODEL, API_URL) sont posées service par service :
 # un envVarGroup n'apporterait rien, aucune valeur n'étant partagée par les 4 services.
 # Changer DEFAULT_MODEL dans le tableau de bord Render redéploie l'API ; le site présélectionne alors ce modèle
@@ -20,9 +23,7 @@ services:
     branch: preprod
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
-    autoDeployTrigger: checksPass
-    buildFilter:
-      paths: [Dockerfile, .dockerignore, api/**, src/**, models/**]
+    autoDeployTrigger: "off"          # déployé par preprod.yml (deploy hook)
     envVars:
       - key: APP_ENV
         value: preprod
@@ -41,9 +42,7 @@ services:
     dockerfilePath: ./app/Dockerfile
     dockerContext: .
     healthCheckPath: /_stcore/health
-    autoDeployTrigger: checksPass
-    buildFilter:
-      paths: [app/**, .streamlit/**]
+    autoDeployTrigger: "off"          # déployé par preprod.yml (deploy hook)
     envVars:
       # URL publique de l'API : `fromService` + `property: host` donnerait le nom d'hôte du réseau privé
       # de Render, que le site gratuit ne peut pas joindre. Si Render ajoute un suffixe au nom (nom déjà pris),

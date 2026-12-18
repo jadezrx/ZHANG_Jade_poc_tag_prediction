@@ -1,0 +1,15 @@
+# Étapes communes aux workflows : Python 3.13 et les dépendances de la CI (sans torch), avec le cache pip.
+# Utilisation, après actions/checkout :   - uses: ./.github/actions/setup
+name: Python et dépendances
+description: Python 3.13, cache pip, pip install -r requirements-ci.txt
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+        cache: pip
+        cache-dependency-path: requirements-ci.txt
+    - name: Dépendances (requirements-ci.txt)
+      shell: bash
+      run: pip install -r requirements-ci.txt

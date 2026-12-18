@@ -176,12 +176,13 @@ Seul le F1 macro du test complet décide de la promotion (v2 et v3 ont été pro
 
 | Workflow | Quand | Ce qu'il fait |
 |---|---|---|
-| `ci.yml` | chaque push et chaque PR | `pytest` (sans torch : les tests de BERT sont sautés) |
-| `retrain.yml` | un CSV poussé dans `data/incoming/` sur `main` ; chaque lundi à 6 h UTC ; à la main (*Actions → Retrain → Run workflow*) | collecte (5 000 questions le lundi), pipeline, tests, puis commit de `data/` et `models/` sur `main` |
+| `ci.yml` | push sur `dev` et `main`, PR vers `dev`, `preprod`, `main` | `ruff check .`, `pytest -m unit`, `pytest -m integration` (sans torch) |
+| `preprod.yml` | push sur `preprod`, à la main, appelé par `retrain.yml` | images Docker + `docker compose` + tests system et OAT dans le runner, puis déploiement Render preprod (deploy hooks), attente du commit, tests system et OAT sur la preprod |
+| `retrain.yml` | push sur `preprod` touchant `data/` ou `configs/` ; chaque lundi à 6 h UTC ; à la main (*Actions → Retrain → Run workflow*) | `train.py` + `evaluate.py --promote` par config concernée, ou le pipeline pour un CSV de `data/incoming/` ; tests ; commit sur `preprod` ; puis `preprod.yml` |
 
-Le commit du workflow déclenche le redéploiement de l'API et du site par Render (`autoDeploy: true`). On a donc la boucle complète : **nouveau fichier → validation → réentraînement → comparaison → mise en production**.
+Détails, secrets, réglages Render et règles de branche : [docs/ci_cd.md](docs/ci_cd.md). On a donc la boucle complète : **nouveau fichier → validation → réentraînement → porte qualité → déploiement en preprod**, la prod n'étant mise à jour qu'après approbation (ticket suivant).
 
-**Ajouter un fichier** : sur GitHub, ouvrir `data/incoming/`, puis *Add file → Upload files*, et valider sur `main`. En local, c'est la même chose avec `git add data/incoming/mon_fichier.csv`, un commit et un push. Pour tout lancer sans GitHub : `python -m src.pipeline`.
+**Ajouter un fichier** : sur GitHub, ouvrir `data/incoming/`, puis *Add file → Upload files*, et valider sur `preprod`. En local, c'est la même chose avec `git add data/incoming/mon_fichier.csv`, un commit et un push. Pour tout lancer sans GitHub : `python -m src.pipeline`.
 
 Le fichier doit avoir les colonnes `post_id`, `tag_name`, `tag_position` et `title`, avec une ligne par couple (post, tag), comme `data/stackoverflow_posts.csv`. `python -m src.collect --n 2000 --out-dir <dossier>` produit un fichier prêt à déposer.
 
@@ -195,7 +196,7 @@ Le fichier doit avoir les colonnes `post_id`, `tag_name`, `tag_position` et `tit
 
 **Suivre une exécution** : onglet *Actions*, workflow *Retrain*. Le résumé du job montre les dernières lignes de `models/tags_tfidf/history.csv` et, pour un fichier rejeté, la raison du rejet. Un rejet fait échouer le job : le fichier est déplacé dans `data/rejected/` avec un fichier `.errors.txt`, et les autres fichiers sont quand même traités.
 
-**Après un passage du robot**, faire `git pull` avant de travailler en local. Le robot a ajouté un commit sur `main`, et sans ce pull, le prochain push serait refusé.
+**Après un passage du robot**, faire `git pull` avant de travailler sur `preprod`. Le robot y a ajouté un commit, et sans ce pull, le prochain push serait refusé. (Jusqu'à la v3, le robot commitait sur `main`, comme dans l'exemple ci-dessus.)
 
 **Le Streamlit** ne garde les réponses de l'API que 60 s en cache (`st.cache_data(ttl=60)`) : une nouvelle version du modèle servie par l'API s'y voit en moins d'une minute, ou tout de suite avec le bouton *Rafraîchir*.
 
@@ -309,7 +310,7 @@ Un nouveau dataset (texte ou tabulaire) ne demande **pas de code** : une config 
 
 1. **Déposer le CSV** dans `data/` : une ligne par exemple, une colonne cible, des colonnes d'entrée.
 2. **Écrire une config** dans `configs/`, en copiant `configs/example_tabular.yaml` (tabulaire) ou `configs/stackoverflow_tfidf.yaml` (texte). Il faut au minimum `name`, `task`, `target`, `inputs` (les noms des colonnes) et `model.base`. Pour le tabulaire, le type de chaque champ, ses bornes, ses choix et sa valeur par défaut sont déduits des données ; `preprocessing.top_k_classes` limite le nombre de classes.
-3. **Entraîner puis évaluer** :
+3. **Entraîner puis évaluer** (sans `--dataset`, `train.py` prend le champ `dataset` de la config) :
 
 ```bash
 python train.py --dataset data/examples/churn.csv --config configs/example_tabular.yaml
@@ -321,12 +322,15 @@ python evaluate.py --candidate build/candidates/churn_example --config configs/e
 # redéploiement ou POST /reload, et le Streamlit génère son formulaire.
 ```
 
+**Sur GitHub, sans rien installer** : déposer le CSV (par exemple `data/datasets/<fichier>.csv`) et la config (avec `dataset: data/datasets/<fichier>.csv`) sur la branche `preprod`, dans un même commit. Le workflow Retrain entraîne, applique la porte qualité, commite le modèle sur `preprod` et le déploie en preprod. Voir [docs/ci_cd.md](docs/ci_cd.md#ajouter-un-dataset).
+
 `models/churn_example/` a été produit exactement ainsi (F1 macro 0.80 sur 120 clients de test) : il apparaît dans le Streamlit avec un formulaire de 5 champs (nombres, liste, case à cocher), sans aucune ligne de code propre à ce dataset. Comme l'API choisit sinon le premier modèle par ordre alphabétique, `DEFAULT_MODEL=tags_tfidf` est fixé dans `render.yaml` et `.env.example`.
 
 | Clé de config | Rôle |
 |---|---|
 | `name`, `display_name`, `description` | dossier `models/<name>/` et textes affichés par le Streamlit |
 | `task` | `text_classification` ou `tabular` |
+| `dataset` | CSV d'entraînement par défaut, relatifs à la racine (motifs `*` acceptés, le premier = données d'origine) ; le workflow Retrain réentraîne la config quand l'un d'eux change |
 | `target`, `inputs` | colonne à prédire, colonnes d'entrée (format de `input_schema` : `type`, `label`, `minimum`, `choices`…) |
 | `preprocessing` | `stackoverflow: true` (une ligne par couple post/tag → tag principal), `top_k_classes: k` |
 | `model.base`, `model.params` | `tfidf_logreg` (texte), `logreg` ou `hist_gradient_boosting` (tabulaire) ; `C_grid: [1, 3]` essaie chaque valeur et garde la meilleure en validation. Texte de type BERT : `minilm` ou `distilbert` avec `framework: onnx` (params : `epochs`, `lr`, `max_length`, `batch_size`, `patience`, `threads`, `quantize`, `pretrained`) |
