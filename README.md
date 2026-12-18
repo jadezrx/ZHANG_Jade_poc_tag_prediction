@@ -148,14 +148,17 @@ L'API Stack Exchange a été écartée : elle limite les appels par IP (300 par 
 
 **Découpe stable** : les posts d'origine gardent la découpe du POC, et les posts ajoutés sont répartis selon un hachage de leur `post_id` (70 / 15 / 15). Un post ne change jamais de jeu. Un modèle n'est donc jamais évalué sur des posts qui ont servi à entraîner le précédent.
 
-**Résultat du premier passage** (modèle v2, 16 575 posts d'entraînement au lieu de 2 289) :
+**Les versions du modèle ML**
 
-| Modèle ML | F1 macro, test complet (3 593 posts) | F1 macro, test d'origine (491) | Top-3, test d'origine |
-|---|---|---|---|
-| v1 (POC) | 0.534 | 0.504 | 0.725 |
-| **v2** | **0.609** | **0.536** | **0.819** |
+| Version | Comment | Posts d'entraînement | F1 macro, test complet | F1 macro, test d'origine (491) | Top-3, test d'origine |
+|---|---|---|---|---|---|
+| v1 | POC (notebook) | 2 289 | 0.534 (3 593 posts) | 0.504 | 0.725 |
+| v2 | `src.pipeline` en local, +30 000 questions | 16 575 | 0.610 (3 593 posts) | 0.536 | 0.819 |
+| **v3** | **GitHub Actions**, après l'upload d'un CSV de 2 000 questions | 17 509 | **0.614** (3 811 posts) | **0.537** | 0.805 |
 
-Le modèle ML v2 dépasse maintenant BERT (0.509 sur le test d'origine), qui n'a été entraîné que sur les données d'origine.
+Le **test complet** grandit avec les données. Chaque ligne de `models/history.csv` compare donc le champion et le challenger sur le jeu de test du moment, le même pour les deux. Le **test d'origine** (491 posts) ne change jamais : il sert de repère d'une version à l'autre. Depuis la v2, le modèle ML dépasse BERT sur ce test (0.509). BERT n'a été entraîné que sur les données d'origine.
+
+Seul le F1 macro du test complet décide de la promotion. Les autres scores peuvent baisser légèrement d'une version à l'autre : le top-3 sur le test d'origine est passé de 0.819 à 0.805 en v3.
 
 ### Automatisation (GitHub Actions)
 
@@ -168,12 +171,29 @@ Le commit du workflow déclenche le redéploiement de l'API et du site par Rende
 
 **Ajouter un fichier** : sur GitHub, ouvrir `data/incoming/`, puis *Add file → Upload files*, et valider sur `main`. En local, c'est la même chose avec `git add data/incoming/mon_fichier.csv`, un commit et un push. Pour tout lancer sans GitHub : `python -m src.pipeline`.
 
+Le fichier doit avoir les colonnes `post_id`, `tag_name`, `tag_position` et `title`, avec une ligne par couple (post, tag), comme `data/stackoverflow_posts.csv`. `python -m src.collect --n 2000 --out-dir <dossier>` produit un fichier prêt à déposer.
+
+**Exemple réel (v3)** :
+
+1. Upload de `so_2132250_2140466.csv` (2 000 questions) dans `data/incoming/` : commit « Add files via upload ».
+2. Le workflow Retrain se lance. Le fichier est accepté et déplacé dans `data/added/`, puis le challenger est entraîné (environ 4 min en tout).
+3. Le challenger obtient 0.6136 de F1 macro, contre 0.6097 pour le champion v2 : il est promu en **v3**.
+4. Les tests passent, puis le robot commite « Pipeline (exécution 2) : données mises à jour, modèle ML en service v3 ».
+5. Render redéploie, et l'API répond `{"status": "ok", "model_version": 3}`.
+
+**Suivre une exécution** : onglet *Actions*, workflow *Retrain*. Le résumé du job montre les dernières lignes de `models/history.csv` et, pour un fichier rejeté, la raison du rejet. Un rejet fait échouer le job : le fichier est déplacé dans `data/rejected/` avec un fichier `.errors.txt`, et les autres fichiers sont quand même traités.
+
+**Après un passage du robot**, faire `git pull` avant de travailler en local. Le robot a ajouté un commit sur `main`, et sans ce pull, le prochain push serait refusé.
+
+**Streamlit Cloud** ne recharge pas toujours le nouveau modèle après un commit. L'app garde le catalogue et le modèle en cache (`st.cache_resource`) tant que le processus tourne, et peut donc afficher et utiliser l'ancienne version. Pour la mettre à jour : *Reboot app* sur share.streamlit.io. Le site sur Render n'a pas ce problème : chaque déploiement repart d'un serveur neuf.
+
 **Limites**
 
 - BERT n'est **pas** réentraîné automatiquement : environ 1 h sur le CPU d'un runner, et 440 Mo de poids. Il se réentraîne à la main (`python -m src.train bert`, de préférence sur GPU).
 - Chaque promotion ajoute environ 23 Mo de modèle à l'historique git.
 - GitHub suspend les workflows planifiés d'un dépôt sans activité pendant 60 jours.
-- L'entraînement prend environ 6 min aujourd'hui, et ce temps augmente avec les données.
+- L'entraînement prend environ 6 min en local et 4 min sur GitHub, et ce temps augmente avec les données.
+- L'app sur Streamlit Cloud doit être redémarrée à la main après une nouvelle version (voir plus haut).
 
 ## Installation
 
@@ -261,7 +281,7 @@ Puis ouvrir **http://127.0.0.1:8000/docs** pour tester les routes dans le naviga
 
 | Route | Entrée | Sortie |
 |---|---|---|
-| `GET /health` | — | `{"status": "ok", "model_version": 2}` |
+| `GET /health` | — | `{"status": "ok", "model_version": 3}` |
 | `GET /tags` | — | la liste des 20 tags reconnus |
 | `GET /models` | — | les modèles disponibles : clé, nom, description, métriques de test, version, date d'entraînement, nombre de posts d'entraînement et de test |
 | `POST /predict` (single) | `{"title": "How to parse JSON in Python?"}`, et en option `"model": "bert"` | le titre et ses 3 tags les plus probables, avec leur probabilité |
@@ -385,3 +405,4 @@ Le notebook sauvegarde les modèles sous les noms `ml_model.joblib` et `dl_model
 - ✅ Pipeline : dépôt d'un fichier, validation, réentraînement, champion contre challenger (`src/pipeline.py`)
 - ✅ Version du modèle exposée par l'API (`/health`, `/models`) et affichée dans le site
 - ✅ GitHub Actions : tests à chaque push, réentraînement automatique et redéploiement
+- ✅ Boucle complète testée sur GitHub : upload d'un CSV, puis modèle v3 en ligne sur Render
