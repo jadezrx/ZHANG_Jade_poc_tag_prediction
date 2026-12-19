@@ -185,3 +185,20 @@ services » (status.render.com) : pendant plusieurs heures, les 4 services gratu
 (`x-render-routing: no-deploy`) alors que leurs déploiements étaient verts. C'est une limite du plan gratuit (aucun
 engagement de disponibilité), pas un défaut du projet : OAT-1 l'aurait détecté (FAIL après 120 s), et la promotion
 en prod aurait été bloquée.
+
+### prod (Render, 19/12/2026) : promotions et rollback (ticket 09)
+
+**Première promotion** (v1 `a87f92c` → v2 `2a7464c`, run Promote 50545185910) : OAT 5/5 et system 6/6 sur la
+preprod, pause « Waiting for review », approbation (« UAT 1 à 4 OK en preprod »), `main` avancée par
+fast-forward, prod servie ~2 min après les deploy hooks, puis sur la prod : system 6/6, **OAT 5/5** (`env=prod`,
+p95 177 ms, 320 Mo).
+
+**Deuxième promotion** (`2a7464c` → `682a50e`, doc seulement, run Promote 50546723323), lancée depuis `main`
+(chemin normal) : même déroulé, vert. Pendant le build (~1 min 30), l'ancienne version a continué de répondre :
+aucune coupure.
+
+**Rollback (OAT-6) : validé.** Render → API de prod → *Events* → *Rollback* sur le déploiement de `2a7464c` :
+`/health.commit` = `2a7464c` dès la première vérification (pas de build, l'image précédente est relancée), puis
+`python tests/acceptance/oat.py https://tag-prediction-zhang-jade.onrender.com --expected-env prod --expected-commit 2a7464c` :
+**5/5 PASS** (p95 213 ms, 322 Mo). Retour ensuite à la dernière version promue par *Manual Deploy → Deploy latest
+commit* (`main` = `682a50e`).
