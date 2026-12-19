@@ -126,10 +126,10 @@ code arrivent sur `preprod` par PR depuis `dev` (CI requise par convention), les
 
 ## Runs de référence
 
-À compléter après les premiers runs sur GitHub (liens vers l'onglet *Actions*) :
+Premiers runs réels (19/12/2026) :
 
 | Workflow | Déclencheur | Run | Résultat |
 |---|---|---|---|
-| CI | PR `dev` → `preprod` | | |
-| Preprod | fusion dans `preprod` | | |
-| Retrain | *Run workflow*, `config` = `configs/example_tabular.yaml` | | |
+| CI | PR #1 `dev` → `preprod` | [50409413218](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50409413218) | ✅ ruff, unit, integration (1 min 19) ; SonarCloud vert après correction (dépendances verrouillées) |
+| Preprod | fusion de la PR #1 dans `preprod` (`[skip retrain]` : Retrain sauté) | [50409923077](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50409923077) | ✅ runner : system 6/6, OAT 5/5 (p95 4 ms, 322 Mo) ; Render : commit `6a31e44` servi ~1 min 15 après les hooks ; preprod : system 6/6, OAT 5/5 (p95 77 ms, 323 Mo) |
+| Retrain | *Run workflow*, `config` = `configs/example_tabular.yaml` | [50410753736](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50410753736) | ✅ porte franchie (F1 macro 0.7980 = production, tolérance 0.02), commit robot `ee3708f` « churn_example v2 » sur `preprod`, puis preprod.yml appelé : `GET /models/churn_example` en preprod renvoie la version 2 ; 6 min 30 en tout, sans autre action |
