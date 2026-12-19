@@ -7,7 +7,7 @@ en production.
 - **OAT** (*Operational Acceptance Tests*) : l'API est-elle exploitable ? (disponible, rapide, sobre en mémoire,
   robuste, modèles assez bons). Automatiques : `tests/acceptance/oat.py`, sauf le rollback.
 - **UAT** (*User Acceptance Tests*) : la personne qui utilise le site obtient-elle ce qu'elle attend ? Humains,
-  sur le Streamlit de preprod. Leur validation correspond à l'approbation de la promotion en prod (ticket 09).
+  sur le Streamlit de preprod. Leur validation correspond à l'approbation de la promotion en prod (`promote.yml`).
 
 ## Environnements
 
@@ -17,11 +17,10 @@ en production.
 | preprod | Render (gratuit) | `preprod` | https://tag-prediction-zhang-jade-preprod.onrender.com | https://tag-prediction-zhang-jade-app-preprod.onrender.com |
 | prod | Render (gratuit) | `main` | https://tag-prediction-zhang-jade.onrender.com | https://tag-prediction-zhang-jade-app.onrender.com |
 
-Les quatre services Render sont décrits dans `render.yaml` (Blueprint). Chacun suit sa branche. Ceux de prod ne se
-déploient que si les checks GitHub sont verts (`autoDeployTrigger: checksPass`) et ne se reconstruisent que si leurs
-fichiers changent (`buildFilter`) ; ils gardent les noms de la v1, donc les mêmes URLs. Ceux de preprod ont
-l'auto-deploy coupé : `.github/workflows/preprod.yml` les déploie par deploy hook après les tests Docker, puis lance
-les OAT (voir `docs/ci_cd.md`).
+Les quatre services Render sont décrits dans `render.yaml` (Blueprint) et ont tous l'auto-deploy coupé : ils ne
+bougent que par leur deploy hook. `.github/workflows/preprod.yml` déploie la preprod après les tests Docker, puis
+lance les OAT ; `.github/workflows/promote.yml` déploie la prod après approbation humaine, puis lance les OAT
+(voir `docs/ci_cd.md`). Les services de prod gardent les noms de la v1, donc les mêmes URLs.
 
 ## Tableau des tests
 
@@ -36,7 +35,7 @@ les OAT (voir `docs/ci_cd.md`).
 | UAT-1 | Le modèle réentraîné sur le **dataset du prof** est visible et prédit dans le Streamlit de preprod | UAT | humain | ouvrir le site preprod, choisir le modèle | le modèle apparaît avec sa version, ses métriques et la date d'entraînement de `trained_on` ; une prédiction s'affiche |
 | UAT-2 | Formulaire compréhensible, labels lisibles | UAT | humain | parcourir chaque modèle du site preprod | libellés et descriptions des champs clairs, classes prédites lisibles, messages d'erreur compréhensibles (ex. titre vide) |
 | UAT-3 | Exemples métier : checklist ci-dessous | UAT | humain | saisir chaque titre dans le site preprod (mode « plusieurs entrées » possible) | au moins 8 titres sur 10 avec le tag attendu dans le top 3 |
-| UAT-4 | Validation avant la prod | UAT | humain | relire les résultats OAT et UAT, approuver le déploiement (GitHub Environment `production`, ticket 09) | approbation donnée ; sinon la version reste en preprod |
+| UAT-4 | Validation avant la prod | UAT | humain | relire les résultats OAT et UAT, approuver le job `deploy-prod` de `promote.yml` (GitHub Environment `production`) | approbation donnée ; sinon la version reste en preprod |
 
 `oat.py` n'utilise que `requests` et la bibliothèque standard (black box) : il ne connaît l'API que par HTTP.
 Il affiche un tableau PASS/FAIL, sort avec le code 1 si un test échoue et écrit le même tableau dans
@@ -65,18 +64,42 @@ Les quatre premiers titres sont les `examples` du champ `title` dans les métado
 des 20 tags du dataset. Le modèle répond `javascript` ou `sql-server` : c'est une limite connue (classes fermées),
 pas un défaut du déploiement.
 
+## De la preprod à la prod : UAT → validation → approbation
+
+```
+preprod.yml vert ──> UAT-1 à UAT-3 sur le site de preprod ──> Actions > Promote > Run workflow
+     │                                                              │ checks : OAT + system sur la preprod
+     │                                                              ▼
+     │                                     ⏸ « Waiting for review » (environnement production)
+     │                                        UAT-4 : relire OAT + UAT, puis Approve and deploy (ou Reject)
+     │                                                              ▼
+     └── la version reste en preprod si rien n'est approuvé    main = commit validé, deploy hooks prod,
+                                                               /health.commit, system + OAT sur la prod
+```
+
+1. Un commit arrive en preprod (PR `dev` → `preprod` ou robot de `retrain.yml`) ; `preprod.yml` le teste, le
+   déploie et lance OAT-1 à OAT-5 sur la preprod.
+2. UAT-1 à UAT-3 sur https://tag-prediction-zhang-jade-app-preprod.onrender.com (checklist ci-dessous).
+3. *Actions → Promote → Run workflow* (branche `main`). Le job `checks` vérifie que la preprod sert ce commit et
+   relance OAT + system ; le job `deploy-prod` attend.
+4. UAT-4 : *Review deployments* → `production` → commentaire résumant les UAT → *Approve and deploy*.
+   L'approbation (qui, quand, quel commit) reste dans *Environments → production*.
+5. La prod sert le commit validé ; OAT-1 à OAT-5 tournent sur la prod (`--expected-env prod`).
+
 ## Rollback (OAT-6)
 
-Deux méthodes, de la plus rapide à la plus durable :
+`main` ne recule jamais (force push interdit) et l'auto-deploy de la prod est coupé. Deux méthodes, de la plus
+rapide à la plus durable :
 
-1. **Render** : tableau de bord → service (API ou site) → *Events* (ou *Deploys*) → sur le déploiement précédent,
-   *Rollback*. Effet immédiat, sans build. Attention : le prochain push sur la branche redéploie la version fautive ;
-   Render propose de couper l'auto-deploy pendant le rollback.
-2. **Git** : `git revert <commit fautif>` sur la branche (`preprod` ou `main`), push → CI → déploiement automatique.
-   L'historique garde la trace de l'annulation.
+1. **Render** : tableau de bord → service (API, puis site si besoin) → *Events* → sur le déploiement précédent,
+   *Rollback*. Effet immédiat (l'image précédente est relancée, sans build). Rien ne redéploie la version fautive
+   avant la prochaine promotion, puisque l'auto-deploy est coupé.
+2. **Git** : `git revert <commit fautif>` sur `dev`, PR vers `preprod` (ou commit direct sur `preprod`),
+   `preprod.yml`, UAT, puis `promote.yml`. L'historique garde la trace de l'annulation et `main` contient la
+   correction.
 
-Vérification : `/health` renvoie `commit` = le commit précédent, puis
-`python tests/acceptance/oat.py <URL> --expected-commit <commit précédent>` est vert.
+Vérification : `/health` renvoie `commit` = le commit attendu, puis
+`python tests/acceptance/oat.py <URL> --expected-env prod --expected-commit <commit attendu>` est vert.
 
 ## Render : créer les services (une seule fois, action humaine)
 
