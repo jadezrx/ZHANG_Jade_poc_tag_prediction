@@ -1,0 +1,147 @@
+# Promotion en production : le commit validé en preprod devient la tête de main et est déployé sur Render prod,
+# après l'approbation d'une personne (GitHub Environment `production`, reviewer requis).
+#
+# Se lance seulement à la main : Actions > Promote > Run workflow (input `sha` facultatif, défaut : tête de preprod).
+#
+#   checks       le commit est sur preprod, main peut avancer jusqu'à lui (fast-forward), la preprod le sert
+#                et les tests system + OAT y sont verts. La preprod ne peut servir un commit que si preprod.yml
+#                l'a déployé (auto-deploy coupé), donc après ses tests Docker : c'est la preuve qu'il est vert.
+#   deploy-prod  pause « Waiting for review » jusqu'à l'approbation (après l'UAT sur le site de preprod), puis
+#                git push <sha>:main (refusé s'il ne s'agit pas d'un fast-forward), deploy hooks Render prod,
+#                attente de /health.commit == sha, tests system + OAT sur la prod.
+#
+# main est protégée (PR + check requis) : le push se fait avec une clé de déploiement (secret PROMOTE_DEPLOY_KEY)
+# autorisée à contourner la règle (bypass « Deploy keys » du ruleset). Le GITHUB_TOKEN n'y est pas autorisé.
+# Secrets, réglages et rollback : docs/ci_cd.md, section « Production ».
+name: Promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "commit de preprod à promouvoir (défaut : la tête de preprod, qui doit être celui servi en preprod)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# une seule promotion à la fois ; une promotion en attente d'approbation n'est pas annulée par la suivante
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  PREPROD_API_URL: ${{ vars.PREPROD_API_URL || 'https://tag-prediction-zhang-jade-preprod.onrender.com' }}
+  API_URL: ${{ vars.PROD_API_URL || 'https://tag-prediction-zhang-jade.onrender.com' }}
+  APP_URL: ${{ vars.PROD_APP_URL || 'https://tag-prediction-zhang-jade-app.onrender.com' }}
+
+jobs:
+  checks:
+    name: vérifications (commit de preprod, OAT sur la preprod)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: preprod
+          fetch-depth: 0              # historique complet : tests d'ancêtres ci-dessous
+      - uses: ./.github/actions/setup
+
+      - name: Commit à promouvoir
+        id: sha
+        env:
+          INPUT_SHA: ${{ inputs.sha }}
+        run: |
+          sha=$(git rev-parse --verify --quiet "${INPUT_SHA:-origin/preprod}^{commit}") \
+            || { echo "::error::commit inconnu : $INPUT_SHA"; exit 1; }
+          main=$(git rev-parse origin/main)
+          if [ "$sha" = "$main" ]; then
+            echo "::error::$sha est déjà la tête de main (rien à promouvoir)"; exit 1
+          fi
+          git merge-base --is-ancestor "$sha" origin/preprod \
+            || { echo "::error::$sha n'est pas sur preprod : seul un commit validé en preprod est promu"; exit 1; }
+          # main doit être un ancêtre du commit, sinon le push ne serait pas un fast-forward
+          git merge-base --is-ancestor "$main" "$sha" \
+            || { echo "::error::main ($main) n'est pas un ancêtre de $sha : un commit a été fait directement sur main, le fusionner dans preprod d'abord"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Promotion demandée"
+            echo "- commit : \`$sha\` ($(git log -1 --format=%s "$sha"))"
+            echo "- main actuelle : \`$main\`"
+            echo "- commits apportés : $(git rev-list --count "$main..$sha")"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # --timeout 120 : la preprod doit déjà servir ce commit (seulement le temps du réveil, pas d'un build)
+      - name: OAT sur la preprod (elle doit servir ce commit)
+        run: >-
+          python tests/acceptance/oat.py "$PREPROD_API_URL" --expected-env preprod
+          --expected-commit ${{ steps.sha.outputs.sha }} --timeout 120
+      - name: Tests system (black box) sur la preprod
+        run: >-
+          python -m pytest -m system tests/system -q --base-url "$PREPROD_API_URL"
+          --expected-env preprod --expected-commit ${{ steps.sha.outputs.sha }}
+
+  deploy-prod:
+    name: déploiement en production (après approbation)
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # reviewer requis sur cet environnement : le job attend l'approbation (Review deployments) avant de démarrer
+    environment:
+      name: production
+      url: ${{ vars.PROD_APP_URL || 'https://tag-prediction-zhang-jade-app.onrender.com' }}
+    env:
+      SHA: ${{ needs.checks.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.checks.outputs.sha }}
+          fetch-depth: 0
+          # la clé de déploiement (écriture) peut contourner la protection de main ; sans elle, le push est refusé
+          ssh-key: ${{ secrets.PROMOTE_DEPLOY_KEY }}
+      - uses: ./.github/actions/setup
+
+      - name: Avance de main jusqu'au commit (fast-forward seulement)
+        run: |
+          # sans --force : GitHub refuse tout ce qui n'est pas un fast-forward (et le ruleset bloque les force push)
+          git push origin "$SHA:refs/heads/main"
+          echo "- main avancée à \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Déploiement (deploy hooks Render de l'API et du site de prod)
+        env:
+          HOOK_API: ${{ secrets.RENDER_DEPLOY_HOOK_PROD_API }}
+          HOOK_APP: ${{ secrets.RENDER_DEPLOY_HOOK_PROD_APP }}
+        run: |
+          if [ -z "$HOOK_API" ] || [ -z "$HOOK_APP" ]; then
+            echo "::error::secrets RENDER_DEPLOY_HOOK_PROD_API et RENDER_DEPLOY_HOOK_PROD_APP requis (docs/ci_cd.md)"
+            exit 1
+          fi
+          # le hook déploie le dernier commit de main : celui qui vient d'être poussé
+          curl -fsS -X POST "$HOOK_API" > /dev/null
+          curl -fsS -X POST "$HOOK_APP" > /dev/null
+          echo "Déploiement demandé pour $SHA"
+
+      - name: Attente du nouveau commit sur l'API (/health, 15 min au plus)
+        run: |
+          for i in $(seq 1 60); do
+            commit=$(python -c "import json, os, urllib.request
+          with urllib.request.urlopen(os.environ['API_URL'] + '/health', timeout=30) as r:
+              print(json.load(r).get('commit') or '')" 2>/dev/null || true)
+            echo "$(date +%T) commit servi : ${commit:-aucun (build ou réveil en cours)}"
+            if [ -n "$commit" ] && [[ "$SHA" == "$commit"* ]]; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::la prod ne sert pas $SHA après 15 min (voir les Events du service sur Render ; main est déjà avancée)"
+          exit 1
+
+      - name: Tests system (black box) sur la prod
+        run: python -m pytest -m system tests/system -q --base-url "$API_URL" --expected-env prod --expected-commit "$SHA"
+      - name: OAT sur la prod
+        run: python tests/acceptance/oat.py "$API_URL" --expected-env prod --expected-commit "$SHA"
+      - name: Le site de prod répond
+        run: curl -fsS --retry 20 --retry-delay 15 --retry-all-errors "$APP_URL/_stcore/health"

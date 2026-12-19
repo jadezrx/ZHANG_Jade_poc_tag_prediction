@@ -1,7 +1,13 @@
 # POC : prédiction du tag principal d'un post Stack Overflow
 
-**🚀 Application en ligne : https://zhang-jade-tag-prediction.streamlit.app**  
+**🚀 Application en ligne : https://tag-prediction-zhang-jade-app.onrender.com** (vitrine : https://zhang-jade-tag-prediction.streamlit.app)  
 **🔌 API en ligne : https://tag-prediction-zhang-jade.onrender.com/docs**
+
+| Environnement | Branche | API | Site | Déployé par |
+|---|---|---|---|---|
+| dev | `dev` | http://localhost:8000/docs | http://localhost:8501 | `docker compose up --build` |
+| preprod | `preprod` | https://tag-prediction-zhang-jade-preprod.onrender.com/docs | https://tag-prediction-zhang-jade-app-preprod.onrender.com | `preprod.yml`, à chaque push sur `preprod` |
+| prod | `main` | https://tag-prediction-zhang-jade.onrender.com/docs | https://tag-prediction-zhang-jade-app.onrender.com | `promote.yml`, après approbation humaine |
 
 POC réalisé dans le cadre du cours « From POC to Prod » (EPF). Le vocabulaire du projet est défini dans [`GLOSSARY.md`](GLOSSARY.md).
 
@@ -179,8 +185,9 @@ Seul le F1 macro du test complet décide de la promotion (v2 et v3 ont été pro
 | `ci.yml` | push sur `dev` et `main`, PR vers `dev`, `preprod`, `main` | `ruff check .`, `pytest -m unit`, `pytest -m integration` (sans torch) |
 | `preprod.yml` | push sur `preprod`, à la main, appelé par `retrain.yml` | images Docker + `docker compose` + tests system et OAT dans le runner, puis déploiement Render preprod (deploy hooks), attente du commit, tests system et OAT sur la preprod |
 | `retrain.yml` | push sur `preprod` touchant `data/` ou `configs/` ; chaque lundi à 6 h UTC ; à la main (*Actions → Retrain → Run workflow*) | `train.py` + `evaluate.py --promote` par config concernée, ou le pipeline pour un CSV de `data/incoming/` ; tests ; commit sur `preprod` ; puis `preprod.yml` |
+| `promote.yml` | à la main (*Actions → Promote → Run workflow*) | OAT et tests system sur la preprod, **pause jusqu'à l'approbation** (environnement GitHub `production`), fast-forward de `main` sur le commit de preprod, déploiement Render prod (deploy hooks), tests system et OAT sur la prod |
 
-Détails, secrets, réglages Render et règles de branche : [docs/ci_cd.md](docs/ci_cd.md). On a donc la boucle complète : **nouveau fichier → validation → réentraînement → porte qualité → déploiement en preprod**, la prod n'étant mise à jour qu'après approbation (ticket suivant).
+Détails, secrets, réglages Render et règles de branche : [docs/ci_cd.md](docs/ci_cd.md). On a donc la boucle complète : **nouveau fichier → validation → réentraînement → porte qualité → déploiement en preprod → UAT → approbation → prod**. La prod ne bouge que par `promote.yml`, après l'approbation d'une personne ; procédure et rollback : [docs/acceptance_tests.md](docs/acceptance_tests.md).
 
 **Ajouter un fichier** : sur GitHub, ouvrir `data/incoming/`, puis *Add file → Upload files*, et valider sur `preprod`. En local, c'est la même chose avec `git add data/incoming/mon_fichier.csv`, un commit et un push. Pour tout lancer sans GitHub : `python -m src.pipeline`.
 
@@ -478,12 +485,12 @@ python evaluate.py --candidate build/candidates/tags_minilm --config configs/sta
 
 ## Docker et déploiement sur Render
 
-Deux services sont déployés sur Render, chacun avec son image Docker :
+Deux services par environnement (preprod et prod) sont déployés sur Render, chacun avec son image Docker :
 
-| Service | Image | URL |
-|---|---|---|
-| **API** FastAPI | `Dockerfile` | https://tag-prediction-zhang-jade.onrender.com/docs |
-| **Site** Streamlit | `app/Dockerfile` | https://tag-prediction-zhang-jade-app.onrender.com |
+| Service | Image | Prod | Preprod |
+|---|---|---|---|
+| **API** FastAPI | `Dockerfile` | https://tag-prediction-zhang-jade.onrender.com/docs | https://tag-prediction-zhang-jade-preprod.onrender.com/docs |
+| **Site** Streamlit | `app/Dockerfile` | https://tag-prediction-zhang-jade-app.onrender.com | https://tag-prediction-zhang-jade-app-preprod.onrender.com |
 
 Le site ne charge aucun modèle : il lit tout dans l'API et lui envoie les entrées (variable d'environnement `API_URL`, définie dans `render.yaml`, **obligatoire**). C'est une architecture en micro-services : on peut mettre à jour le modèle (l'API) sans toucher au site, et inversement.
 
@@ -511,7 +518,7 @@ Puis ouvrir http://localhost:8501. Sans `-e API_URL=...`, le site affiche une er
 
 ### Render
 
-*New → Blueprint*, puis choisir le dépôt. Render lit `render.yaml` et crée les deux services, sur le plan gratuit. Il vérifie qu'ils tournent grâce à `/health` (API) et `/_stcore/health` (site). Le port est fourni par Render dans la variable `PORT`.
+*New → Blueprint*, puis choisir le dépôt. Render lit `render.yaml` et crée les quatre services, sur le plan gratuit. Leur auto-deploy est coupé : ils sont déployés par leur deploy hook, depuis `preprod.yml` et `promote.yml` (réglages : [docs/ci_cd.md](docs/ci_cd.md)). Il vérifie qu'ils tournent grâce à `/health` (API) et `/_stcore/health` (site). Le port est fourni par Render dans la variable `PORT`.
 
 Sur le plan gratuit, chaque service s'endort après environ 15 min sans requête. La requête suivante prend alors 30 à 60 s, le temps qu'il redémarre. Si les deux dorment, le premier chargement du site peut prendre jusqu'à 2 min.
 

@@ -2,7 +2,7 @@
 # Sans torch : les tests qui en ont besoin (export ONNX d'un BERT) sont sautés.
 #
 # Se déclenche :
-#   - à chaque push sur dev et sur main (Render ne déploie la prod que si ces checks sont verts : checksPass) ;
+#   - à chaque push sur dev et sur main (sur main : contrôle du commit promu par promote.yml) ;
 #   - à chaque pull request vers dev, preprod ou main (check requis par les règles de branche, docs/ci_cd.md).
 # Les tests system (black box, API lancée) tournent dans preprod.yml, sur les images Docker.
 name: CI
