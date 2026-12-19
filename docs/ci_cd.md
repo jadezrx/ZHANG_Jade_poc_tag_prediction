@@ -200,9 +200,12 @@ Puis supprimer les deux fichiers une fois la clé privée copiée dans le secret
 5. Le job avance `main`, déploie, attend `/health.commit == sha` puis lance system + OAT sur la prod.
    L'onglet *Environments → production* garde l'historique : commit, approbateur, date.
 
-**Première promotion** : `promote.yml` n'est pas encore sur `main`, donc pas de bouton. La lancer depuis `preprod`
-(autorisée temporairement dans l'environnement) : `gh workflow run promote.yml --ref preprod`. Elle apporte
-`promote.yml` sur `main` ; retirer ensuite `preprod` des branches autorisées de l'environnement.
+**Première promotion** : `promote.yml` n'est pas encore sur `main`, et GitHub refuse de le lancer à la main
+(`gh workflow run promote.yml --ref preprod` : « HTTP 404: workflow promote.yml not found on the default branch »).
+Le temps de lancer le run, `preprod` devient la branche par défaut, puis `main` le redevient :
+`gh repo edit --default-branch preprod && gh workflow run promote.yml --ref preprod; gh repo edit --default-branch main`
+(`preprod` est autorisée temporairement dans l'environnement). Cette promotion apporte `promote.yml` sur `main` ;
+retirer ensuite `preprod` des branches autorisées de l'environnement.
 
 ### Rollback
 
@@ -226,3 +229,10 @@ Premiers runs réels (19/12/2026) :
 | CI | PR #1 `dev` → `preprod` | [50409413218](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50409413218) | ✅ ruff, unit, integration (1 min 19) ; SonarCloud vert après correction (dépendances verrouillées) |
 | Preprod | fusion de la PR #1 dans `preprod` (`[skip retrain]` : Retrain sauté) | [50409923077](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50409923077) | ✅ runner : system 6/6, OAT 5/5 (p95 4 ms, 322 Mo) ; Render : commit `6a31e44` servi ~1 min 15 après les hooks ; preprod : system 6/6, OAT 5/5 (p95 77 ms, 323 Mo) |
 | Retrain | *Run workflow*, `config` = `configs/example_tabular.yaml` | [50410753736](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50410753736) | ✅ porte franchie (F1 macro 0.7980 = production, tolérance 0.02), commit robot `ee3708f` « churn_example v2 » sur `preprod`, puis preprod.yml appelé : `GET /models/churn_example` en preprod renvoie la version 2 ; 6 min 30 en tout, sans autre action |
+| CI | PR #2 `dev` → `preprod` (ticket 09) | [50543688364](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50543688364) | ✅ ruff, unit, integration ; SonarCloud vert |
+| Preprod | fusion de la PR #2 dans `preprod` | [50544236659](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50544236659) | ✅ runner puis Render : la preprod sert `2a7464c`, system + OAT verts |
+| Promote | première promotion (v1 → v2), lancée depuis `preprod` (branche par défaut basculée le temps du lancement) | [50545185910](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50545185910) | ✅ `checks` : OAT 5/5 sur la preprod (p95 100 ms, 321 Mo), system 6/6 ; pause « Waiting for review », approuvé par `jadezrx` (« UAT 1 à 4 OK en preprod ») ; `main` avancée de `a87f92c` à `2a7464c` (« Bypassed rule violations » : clé de déploiement) ; prod servie ~2 min après les hooks ; system 6/6, OAT 5/5 sur la prod (`env=prod`, p95 177 ms, 320 Mo) |
+| CI | push de la promotion sur `main` (clé de déploiement) | [50545549179](https://github.com/jadezrx/ZHANG_Jade_poc_tag_prediction/actions/runs/50545549179) | ✅ contrôle sur `main` |
+
+Après la première promotion, `preprod` a été retirée des branches autorisées de l'environnement `production` :
+les promotions suivantes se lancent depuis `main` (*Actions → Promote → Run workflow*).
