@@ -2,7 +2,7 @@
   "name": "tags_tfidf",
   "display_name": "Tag Stack Overflow · TF-IDF + régression logistique",
   "description": "Prédit le tag principal d'une question Stack Overflow à partir de son titre. TF-IDF sur les mots et les caractères, puis régression logistique (C choisi en validation). Réentraîné par le pipeline quand de nouvelles données arrivent.",
-  "version": 3,
+  "version": 4,
   "task": "text_classification",
   "framework": "sklearn",
   "model_file": "model.joblib",
@@ -13,8 +13,13 @@
         "type": "text",
         "label": "Titre de la question",
         "description": "Le titre d'une question Stack Overflow, en anglais.",
+        "required": true,
         "min_length": 1,
         "max_length": 300,
+        "minimum": null,
+        "maximum": null,
+        "choices": null,
+        "default": null,
         "examples": [
           "How to parse JSON in Python?",
           "Android RecyclerView not showing",
@@ -47,29 +52,31 @@
     "objective-c"
   ],
   "top_k": 3,
+  "preprocessing": {},
   "metrics": {
-    "f1_macro": 0.6136,
-    "accuracy": 0.6342,
-    "top3_accuracy": 0.8313
+    "f1_macro": 0.6202,
+    "accuracy": 0.6429,
+    "top3_accuracy": 0.838
   },
   "trained_on": {
     "dataset": "stackoverflow_posts",
     "files": [
       "so_2008052_2132248.csv",
       "so_2132250_2140466.csv",
+      "so_2140468_2160684.csv",
       "stackoverflow_posts.csv"
     ],
-    "date": "2026-12-18T13:24:57+00:00",
-    "n_train": 17509,
-    "n_val": 3766,
-    "n_test": 3811
+    "date": "2026-12-21T14:20:10+00:00",
+    "n_train": 19880,
+    "n_val": 4269,
+    "n_test": 4357
   },
   "extra": {
     "model": "logreg_C3",
     "metrics_original_test": {
-      "f1_macro": 0.5374,
-      "accuracy": 0.5825,
-      "top3_accuracy": 0.8045
+      "f1_macro": 0.5528,
+      "accuracy": 0.5947,
+      "top3_accuracy": 0.8126
     }
   }
 }
